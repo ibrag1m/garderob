@@ -1,0 +1,562 @@
+import * as C from './core.js';
+import * as store from './store.js';
+import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf } from './image.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const page = $('#page'), dlg = $('#dlg');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('');
+const today = () => C.iso(new Date());
+const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+const money = (n) => `${nf.format(n)} ${state.settings.cur}`;
+const days = (n) => `${n} ${C.plural(n, 'день', 'дня', 'дней')}`;
+const human = (s, o = { day: 'numeric', month: 'long' }) => new Intl.DateTimeFormat('ru-RU', o).format(C.toDate(s));
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const deg = (n) => `${n > 0 ? '+' : ''}${n}°`;
+
+let state, tab = 'today', onMe = false, asPhoto = true, look = null, lookNo = 0, filter = 'all', part = 'things', trip = null, sheet = null;
+const byId = (id) => state.items.find((i) => i.id === id);
+const things = (ids) => C.sortLook(ids.map(byId).filter(Boolean));
+
+const shots = new Set(); // для каких образов уже есть реалистичное фото
+
+/* ---- картинки ---- */
+const urls = new Map();
+async function urlOf(k) {
+  if (!urls.has(k)) urls.set(k, store.pic(k).then((b) => (b ? URL.createObjectURL(b) : '')));
+  return urls.get(k);
+}
+function forget(keys) { for (const k of keys) { urls.get(k)?.then((u) => u && setTimeout(() => URL.revokeObjectURL(u), 3000)); urls.delete(k); } }
+const img = (it, extra = '') => `<img data-pic="${it.id}" alt="${esc(it.name)}" class="${it.cut ? '' : 'raw'}" ${extra}>`;
+function hydrate(root) { for (const el of root.querySelectorAll('img[data-pic]')) urlOf(el.dataset.pic).then((u) => { if (u) el.src = u; }); }
+
+/* ---- сохранение ---- */
+async function commit(pics = null) {
+  try {
+    pics ? await store.saveWith(state, pics) : await store.save(state);
+    if (pics) forget(Object.keys(pics));
+  } catch (e) {
+    toast(e?.name === 'QuotaExceededError' ? 'На телефоне не хватает места.' : 'Не получилось сохранить. Попробуйте ещё раз.');
+    throw e;
+  }
+}
+let tt;
+function toast(text, ms = 3200) { const t = $('#toast'); t.textContent = text; try { t.hidePopover(); } catch {} t.showPopover(); clearTimeout(tt); tt = setTimeout(() => t.hidePopover(), ms); }
+
+/* ---- погода ---- */
+async function getJSON(url) { const r = await fetch(url, { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(r.status); return r.json(); }
+const forecast = async (c) => C.digest(await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&hourly=temperature_2m,apparent_temperature,precipitation,precipitation_probability&timezone=auto&forecast_days=16`), { date: today(), hour: new Date().getHours() });
+let loading = false;
+async function refreshWeather(force) {
+  const c = state.settings.city;
+  if (!c || c.lat == null || loading || (!force && state.weather && Date.now() - state.weather.at < 72e5 && state.weather.days[today()])) return;
+  loading = true;
+  try { const d = await forecast(c); if (state.settings.city === c) { state.weather = { at: Date.now(), days: d }; await commit(); if (!worn()) look = null; if (tab === 'today') render(); } } catch { if (force) toast('Погода не загрузилась. Проверьте интернет.'); }
+  loading = false;
+}
+const weather = () => state.weather?.days?.[today()] ?? null;
+const season = () => [5, 6, 11, 16, 21, 26, 29, 29, 24, 18, 12, 7][new Date().getMonth()];
+const conditions = () => weather() ?? { feel: season(), rain: false };
+
+/* ---- сегодня ---- */
+const worn = () => state.wears.find((w) => w.date === today());
+function currentLook() {
+  if (worn()) return worn().ids;
+  if (!look || look.day !== today()) {
+    const v = C.variants(C.rank(state, conditions(), today()));
+    look = { day: today(), all: v, ids: v[0]?.ids ?? [] }; lookNo = 0;
+  }
+  look.ids = look.ids.filter(byId);
+  return look.ids;
+}
+function place(items) {
+  const has = (s) => items.some((i) => C.slot(i) === s), P = {};
+  const o = has('outer'), m = has('mid'), t = has('top');
+  if (o) P.outer = [0, 0, 54, 58, -5];
+  P.mid = o ? [47, 0, 52, 43, 6] : [0, 2, 57, 50, -4];
+  P.top = m ? [2, o ? 55 : 51, 38, 30, -6] : P.mid;
+  P.bottom = [58, o || m ? 37 : 14, 40, o || m ? 62 : 80, 3];
+  P.shoes = m && t ? [26, 78, 34, 22, -4] : [6, 66, 44, 30, -5];
+  P.hat = [40, 55, 19, 17, 10]; P.scarf = [0, 82, 24, 18, 0]; P.bag = [38, 48, 21, 26, 6]; P.other = [40, 40, 18, 16, 0];
+  return items.map((i) => [i, P[C.slot(i)]]);
+}
+const stage = (ids) => `<div class="stage">${place(things(ids)).map(([i, [x, y, w, h, r]], n) => `<button data-act="swap" data-id="${i.id}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;--r:${i.cut ? r : 0}deg" aria-label="${esc(i.name)}, заменить">${img(i, `style="animation-delay:${n * 45}ms"`)}</button>`).join('')}</div>`;
+
+function viewToday() {
+  const w = weather(), c = state.settings.city, ids = currentLook(), done = worn();
+  document.body.dataset.tone = !w ? 'rain' : w.rain ? 'rain' : w.feel < 9 ? 'cold' : w.feel < 21 ? 'mild' : 'hot';
+  const temp = c ? `<button class="temp" data-act="settings" aria-label="Погода, ${esc(c.name)}">${w ? deg(w.t) : '…'}</button>` : `<button class="pill" data-act="city" aria-label="Указать город для погоды">Город</button>`;
+  const ready = state.items.some((i) => ['top', 'mid'].includes(C.slot(i))) && state.items.some((i) => C.slot(i) === 'bottom');
+  if (!ids.length && !ready) {
+    const n = state.items.length, left = todoItems().length;
+    const [t, d, act, btn] = left ? ['Осталось отметить, что на фото', `Загружено ${left} фото. На каждое одно нажатие: футболка, джинсы, ботинки.`, 'sort', 'Начать']
+      : n ? ['Для образа не хватает вещей', `Добавьте ещё ${missing().join(' и ')}.`, 'add', 'Добавить фото']
+      : ['Сфотографируйте свои вещи', 'Одна вещь на фото, целиком, при дневном свете. Можно выбрать сразу несколько. Обувь снимайте парой. Для начала хватит пары футболок, джинсов и обуви.', 'add', 'Добавить фото'];
+    return `<div class="row between"><h1>Гардероб</h1>${temp}</div><div class="stack" style="margin-top:14vh"><h2>${t}</h2><p>${d}</p><button class="btn" style="width:100%" data-act="${act}">${btn}</button><p style="font-size:15px">Фото хранятся только на этом телефоне.</p></div>`;
+  }
+  const pills = `<div class="row" style="gap:8px"><button class="pill" aria-pressed="${!onMe}" data-act="mode" data-v="0">Раскладка</button><button class="pill" aria-pressed="${onMe}" data-act="mode" data-v="1">На манекене</button></div>`;
+  if (!ids.length) return `<div class="row between">${pills}${temp}</div><div class="stack" style="margin-top:14vh"><h2>Подходящего образа нет</h2><p>Возможно, вещи в стирке. Верните их в гардероб или добавьте новые.</p><button class="btn" data-act="tab" data-v="closet">Открыть гардероб</button></div>`;
+  const why = done ? ['Сегодня надето', 'Носка записана'] : C.reason(state, ids, w, today());
+  const liked = state.looks.some((l) => C.key(l.ids) === C.key(ids));
+  return `<div class="row between">${pills}${temp}</div>${todoBanner()}${onMe ? mannequin(ids) : stage(ids)}
+<h2>${esc(why[0] ?? 'Образ из ваших вещей')}</h2>${!done && !onMe && !state.wears.length ? '<p style="margin-top:5px">Коснитесь вещи, чтобы заменить её. Нравится образ? Нажмите «Надеваю».</p>' : ''}${why[1] ? `<p style="margin-top:5px">${esc(why[1])}</p>` : ''}
+<div class="row" style="margin-top:16px">${done ? `<button class="btn grow" data-act="unwear">Отменить и выбрать другое</button>` : `<button class="btn grow" data-act="wear">Надеваю</button><button class="pill big" data-act="next">Другой образ</button>`}</div>
+<div class="row between" style="margin-top:4px"><button class="link" data-act="like">${liked ? 'Убрать из сохранённых' : 'Сохранить образ'}</button>${done ? '' : '<button class="link" data-act="addTo">Добавить вещь</button>'}</div>`;
+}
+const body = '<i class="floor"></i><img class="man" src="./img/maneken.webp" alt="">';
+const lookKey = (ids) => `look:${C.key(ids)}`;
+function mannequin(ids) {
+  const k = lookKey(ids), shot = shots.has(k);
+  const arrows = worn() ? '' : C.ROWS.filter(([s]) => C.choices(state, ids, s).length > 1).map(([s, name, y]) => [-1, 1].map((d) => `<button class="arr" data-act="step" data-s="${s}" data-d="${d}" style="top:${y}%;${d < 0 ? 'left' : 'right'}:0" aria-label="${name}: ${d < 0 ? 'предыдущая' : 'следующая'}"><b>${d < 0 ? '‹' : '›'}</b><span>${name}</span></button>`).join('')).join('');
+  if (shot && asPhoto) {
+    document.body.dataset.tone = 'photo';
+    if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
+    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="shoot">Переделать фото</button></div>`;
+  }
+  const all = things(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
+  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : '<button class="pill" style="width:100%;margin-bottom:14px" data-act="shoot">Сделать фото этого образа</button>'}${roughBox(rough)}`;
+}
+
+/* ---- Gemini: запрос, фото, результат ---- */
+let job = null;     // { prompt, file, done(file) }
+let gem = null;     // что делаем: { id } вещь или { look } образ; solo: вернуться в карточку; fix: исправляем вторым запросом
+let ready = null;   // картинка, которую человек сравнивает со своим фото
+const rawItems = () => state.items.filter((i) => i.type && !i.pretty && !i.same);
+const canShare = () => { try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] }); } catch { return false; } };
+const link = '<a class="pill" href="https://gemini.google.com/app" target="_blank" rel="noopener">Открыть Gemini</a>';
+const steps = () => {
+  const share = canShare(), { fix } = gem;
+  const copy = fix ? 'Скопируйте запрос на исправление' : gem.look ? 'Скопируйте запрос. Для образа он свой, не такой, как для вещей' : 'Скопируйте запрос. Он один для всех вещей';
+  const send = fix ? 'Вставьте его в тот же чат Gemini. Фото добавлять заново не нужно' : share ? 'Отправьте эту картинку в Gemini и вставьте запрос. Если Gemini нет в списке, сохраните её в Фото и добавьте в Gemini сами' : 'Нажмите на картинку и держите, затем «Сохранить в Фото». Откройте Gemini, добавьте её и вставьте запрос';
+  return `<ol class="steps"><li><p>${copy}</p><button class="btn" data-act="gCopy" disabled>Скопировать запрос</button></li><li><p>${send}</p>${fix ? '' : '<img class="send" id="gimg" alt="Эту картинку нужно отправить в Gemini" hidden>'}<div class="row wrap">${share && !fix ? '<button class="pill" data-act="gShare" disabled>Отправить картинку</button>' : ''}${link}</div></li><li><p>Сохраните ответ Gemini в Фото, вернитесь сюда и выберите его</p><div class="row wrap"><button class="pill" data-act="gPick">Выбрать готовую</button>${navigator.clipboard?.read ? '<button class="pill" data-act="gPaste">Вставить скопированную</button>' : ''}</div></li></ol>
+<div class="row between"><button class="link" data-act="gFix">${fix ? 'Начать заново с моего фото' : 'Вышло непохоже?'}</button>${gem.id && !gem.solo ? '<button class="link" data-act="gSkip">Пропустить вещь</button>' : ''}</div>`;
+};
+/** Вещи по одной: своё фото -> картинка как в каталоге. */
+function gemItem(id = null, opt = {}) {
+  const left = rawItems().filter((i) => !i.skip), i = (id && byId(id)) || left[0];
+  if (!i) return gemDone();
+  gem = { id: i.id, ...opt };
+  open('gem', i.name, `<p style="margin-top:0">${gem.solo ? '' : left.length > 1 ? `Осталось вещей: ${left.length}. ` : 'Последняя вещь. '}Gemini сделает из фото ровную картинку, как в каталоге. Фото уйдёт в ваш аккаунт Gemini.</p>${steps()}`, { id: i.id });
+  setJob(null);
+  (async () => {
+    const o = (await store.pic(`${i.id}:o`)) ?? (await store.pic(i.id));
+    if (!o || gem?.id !== i.id) return;
+    setJob({ prompt: C.ASK[gem.fix ? 'fix' : 'item'], file: new File([o], 'veshch.jpg', { type: o.type || 'image/jpeg' }), async done(f) {
+      const p = await prepare(f);
+      if (!p.cut) return toast('На картинке остался фон. Напишите в Gemini: «сделай фон чисто белым» и выберите новую.', 7000);
+      if (gem?.id === i.id) gemCheck(i, p);
+    } });
+  })().catch((e) => toast(e.message));
+}
+function gemCheck(i, p) {
+  $('#toast').hidePopover();
+  ready = { id: i.id, p, url: URL.createObjectURL(p.blob) };
+  open('check', 'Похоже на вашу вещь?', `<div class="pair"><figure><img data-pic="${i.id}:o" alt="Ваше фото"><figcaption>Ваше фото</figcaption></figure><figure><img src="${ready.url}" alt="Готовая картинка"><figcaption>Готовая</figcaption></figure></div><p>Сверьте цвет, длину, карманы и рисунок.</p><button class="btn" style="width:100%" data-act="gYes">Похоже, сохранить</button><button class="pill big" style="width:100%" data-act="gNo">Непохоже, исправить</button>`, { id: i.id });
+}
+function gemDone() {
+  gem = null;
+  const ok = missing().length === 0;
+  open('done', 'Готово', `<h2>Вещи готовы</h2><p>${ok ? 'Теперь их можно надеть на манекен. Gemini сделает одно фото, где весь образ надет по-настоящему.' : `Чтобы собрать образ, добавьте ещё ${missing().join(' и ')}.`}</p><button class="btn" style="width:100%" data-act="${ok ? 'gLook' : 'add'}">${ok ? 'Сделать фото образа' : 'Добавить фото'}</button><button class="pill big" style="width:100%" data-act="close">Позже</button>`);
+}
+function lookSheet(opt = {}) {
+  const ids = [...currentLook()], k = lookKey(ids);
+  gem = { look: k, fix: !!opt.fix };
+  open('gem', 'Фото образа', `<p style="margin-top:0">Gemini наденет эти вещи на манекен. Фото сохранится для этого сочетания, и стрелки будут его показывать.</p>${steps()}`, { id: k });
+  setJob(null);
+  (async () => {
+    const pics = (await Promise.all(things(ids).map((i) => store.pic(i.id)))).filter(Boolean);
+    const blob = await sheetOf(pics, await (await fetch('./img/studio.jpg')).blob());
+    if (gem?.look !== k) return;
+    setJob({ prompt: C.ASK[gem.fix ? 'fix' : 'look'], file: new File([blob], 'obraz.jpg', { type: 'image/jpeg' }), async done(f) {
+      await commit({ [k]: await jpeg(draw(await decode(f), 1400), 0.88) });
+      shots.add(k); asPhoto = onMe = true; localStorage.onMe = '1'; toast('Готово. Фото сохранено для этого образа.');
+      if (dlg.open) closeDlg(); else render();
+    } });
+  })().catch((e) => toast(e.message));
+}
+function setJob(j) {
+  job = j;
+  for (const b of dlg.querySelectorAll('[data-act=gShare],[data-act=gCopy]')) b.disabled = !j;
+  const g = $('#gimg');
+  if (j && g) { const u = URL.createObjectURL(j.file); g.src = u; g.hidden = false; setTimeout(() => URL.revokeObjectURL(u), 18e5); }
+}
+/** На странице без https новый способ копирования закрыт, старый работает. */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const t = document.createElement('textarea');
+  t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';
+  (dlg.open ? dlg : document.body).append(t);
+  t.focus({ preventScroll: true }); t.select(); t.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  t.remove();
+  return ok;
+}
+/* ---- гардероб ---- */
+const card = (i, note, hot) => `<button class="thing" data-act="item" data-id="${i.id}">${img(i)}<b>${esc(i.name)}</b><span class="${hot ? 'hot' : ''}">${note}</span></button>`;
+function viewCloset() {
+  document.body.dataset.tone = 'closet';
+  const t = today(), n = state.items.length;
+  const head = `<div class="row between"><h1>${n} ${C.plural(n, 'вещь', 'вещи', 'вещей')}</h1><div class="row"><button class="pill round" data-act="settings" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2" fill="none"><path d="M2 6h8M16 6h4M2 16h4M12 16h8"/><circle cx="13" cy="6" r="3"/><circle cx="9" cy="16" r="3"/></svg></button><button class="btn round" data-act="add" aria-label="Добавить вещи">+</button></div></div>
+<div class="row" style="gap:18px;margin:8px 0 4px">${[['things', 'Вещи'], ['looks', 'Образы'], ['log', 'История']].map(([k, l]) => `<button class="${part === k ? 'link' : ''}" style="min-height:44px;font-weight:600" aria-pressed="${part === k}" data-act="part" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (part === 'looks') return head + (state.looks.length ? state.looks.map((l) => `<div class="line"><div class="mini">${things(l.ids).map((i) => img(i)).join('')}</div><div class="row" style="margin-top:10px"><button class="pill" data-act="useLook" data-id="${l.id}">Надеть сегодня</button><button class="link" data-act="dropLook" data-id="${l.id}">Удалить</button></div></div>`).join('') : '<p style="margin-top:16px">Здесь будут образы, которые вы сохраните на экране «Сегодня».</p>');
+  if (part === 'log') return head + (state.wears.length ? [...state.wears].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 90).map((w) => `<div class="line"><b>${cap(human(w.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</b><div class="mini" style="margin-top:8px">${things(w.ids).map((i) => img(i)).join('')}</div></div>`).join('') : '<p style="margin-top:16px">Нажмите «Надеваю» на экране «Сегодня», и день появится здесь.</p>');
+  if (!n) return head + '<div class="stack" style="margin-top:20px"><p>Пока пусто. Начните с 15–20 вещей, которые носите чаще всего.</p><button class="btn" data-act="add">Добавить вещи</button></div>';
+  const raw = rawItems(), wash = state.items.filter((i) => i.wash);
+  const F = [['all', 'Все'], ['idle', 'Давно не носили'], ...(raw.length ? [['raw', `Без картинки: ${raw.length}`]] : []), ...(wash.length ? [['wash', `Стирка: ${wash.length}`]] : []), ...Object.entries(C.GROUPS)];
+  if (!F.some((f) => f[0] === filter)) filter = 'all';
+  const idleOf = new Map(state.items.map((i) => [i.id, C.idle(state, i, t)]));
+  let list = { all: state.items, raw, wash, idle: state.items.filter((i) => idleOf.get(i.id) >= 30) }[filter] ?? state.items.filter((i) => C.group(i) === filter);
+  list = [...list].sort((a, b) => (filter === 'idle' ? idleOf.get(b.id) - idleOf.get(a.id) : Object.keys(C.GROUPS).indexOf(C.group(a)) - Object.keys(C.GROUPS).indexOf(C.group(b))));
+  return `${head}${todoBanner()}<div class="scroll">${F.map(([k, l]) => `<button class="pill" aria-pressed="${filter === k}" data-act="filter" data-v="${k}">${l}</button>`).join('')}</div>
+${list.length ? `<div class="grid">${list.map((i) => { const s = C.stats(state, i.id, t); return card(i, i.same ? 'второе фото' : !i.type ? 'подписать' : i.wash ? 'в стирке' : s.since == null ? 'не надевали' : s.since <= 0 ? 'сегодня' : s.since === 1 ? 'вчера' : `${days(s.since)} назад`, !i.type || idleOf.get(i.id) >= 60); }).join('')}</div>` : `<p style="margin-top:20px">${filter === 'idle' ? 'Всё в деле: нет вещей, которые лежат дольше 30 дней.' : 'Здесь пока ничего нет.'}</p>`}`;
+}
+/** Вещи с фоном на манекен не надеть: предлагаем сделать для них картинку. */
+const roughBox = (all) => {
+  const rough = all.filter((i) => !i.same);
+  return rough.length ? `<div class="uncut"><p><b>Этих вещей пока нет на манекене</b><br>Они ещё с фоном. Gemini уберёт его и сделает вещь ровной.</p><div class="mini">${rough.map((i) => `<button data-act="item" data-id="${i.id}" aria-label="${esc(i.name)}, открыть">${img(i)}</button>`).join('')}</div><button class="btn" style="width:100%;margin-top:12px" data-act="gStart" data-id="${rough[0].id}">Сделать картинку</button></div>` : '';
+};
+async function addFiles(files) {
+  const made = [];
+  for (const [n, f] of files.entries()) {
+    toast(files.length > 1 ? `Добавляю: ${n + 1} из ${files.length}` : 'Добавляю', 60000);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const p = await prepare(f), id = uid();
+      state.items.push({ id, name: 'Новая вещь', type: null, color: p.color, warm: 1, rain: false, wash: false, price: null, added: today(), cut: p.cut, pretty: p.clean });
+      try { await commit({ [id]: p.blob, [`${id}:o`]: p.original }); } catch { state.items.pop(); break; }
+      made.push(id);
+    } catch (e) { toast(e.message); }
+  }
+  navigator.storage?.persist?.().catch(() => {});
+  if (!made.length) return;
+  toast('Готово');
+  tab = 'closet'; part = 'things'; filter = 'all'; sorted = []; render();
+  sortNext(made[0]);
+}
+const typeChips = (cur, act) => `<div class="row wrap">${Object.entries(C.TYPES).map(([k, [l]]) => `<button class="pill" aria-pressed="${cur === k}" data-act="${act}" data-v="${k}">${l}</button>`).join('')}</div>`;
+const colorChips = (cur, act) => `<div class="row wrap" style="gap:12px">${Object.entries(C.COLORS).map(([k, [l, h]]) => `<button class="sw" style="--c:${h}" aria-pressed="${cur === k}" aria-label="${l}" data-act="${act}" data-v="${k}"></button>`).join('')}</div>`;
+/* Разбор новых фото: одно фото, один вопрос, одно нажатие. */
+let sorted = [], sortAt = null;
+const NEXT_TYPES = [['Верх', ['tee', 'shirt', 'sweater', 'hoodie']], ['Верхняя одежда', ['jacket', 'coat']], ['Низ', ['pants', 'jeans', 'shorts']], ['Обувь', ['sneakers', 'boots', 'sandals']], ['Остальное', ['hat', 'scarf', 'bag', 'other']]];
+const todoItems = () => state.items.filter((i) => !i.type && !i.same);
+function sortNext(id = null) {
+  const left = todoItems(), i = (id && byId(id)) || left[0];
+  if (!i) return sortDone();
+  sortAt = i.id;
+  open('sort', 'Что на фото?', `<p style="margin-top:0">${left.length > 1 ? `Осталось ${left.length} фото. ` : 'Последнее фото. '}Нажмите, что это.</p>
+<img class="edit" style="height:210px" data-pic="${i.id}" alt="Новая вещь">
+${NEXT_TYPES.map(([g, l]) => `<div><p class="cap">${g}</p><div class="row wrap">${l.map((k) => `<button class="pill" data-act="sortAs" data-v="${k}">${C.TYPES[k][0]}</button>`).join('')}</div></div>`).join('')}
+<div class="row between">${sorted.length ? '<button class="link" data-act="sortBack">Вернуться к прошлому</button>' : '<span></span>'}<button class="link" data-act="sortDrop">Удалить это фото</button></div>`);
+  dlg.scrollTop = 0;
+}
+function missing() {
+  const has = (...s) => state.items.some((i) => s.includes(C.slot(i)));
+  return [!has('top', 'mid') && 'верх: футболку, рубашку или свитер', !has('bottom') && 'низ: брюки или джинсы'].filter(Boolean);
+}
+function sortDone() {
+  const n = sorted.length, m = missing(), raw = rawItems().filter((i) => !i.skip).length;
+  sorted = [];
+  if (!n) return closeDlg();
+  open('done', 'Готово', `<h2>${n} ${C.plural(n, 'вещь добавлена', 'вещи добавлены', 'вещей добавлено')}</h2><p>${m.length ? `Чтобы собрать образ, добавьте ещё ${m.join(' и ')}.` : 'Теперь приложение само соберёт из них образ.'}</p>${raw ? '<p>Следующий шаг: превратить фото в ровные картинки без фона. Их бесплатно делает Gemini, нужен ваш аккаунт Google.</p>' : ''}<button class="btn" style="width:100%" data-act="${raw ? 'gStart' : m.length ? 'add' : 'showLook'}">${raw ? 'Сделать картинки' : m.length ? 'Добавить фото' : 'Показать образ'}</button><button class="pill big" style="width:100%" data-act="${raw && m.length ? 'add' : 'close'}">${raw && m.length ? 'Сначала добавить ещё фото' : 'Посмотреть все вещи'}</button>`);
+}
+const banner = (act, title, text) => `<button class="banner" data-act="${act}"><span><b>${title}</b><br>${text}</span><span class="btn">Начать</span></button>`;
+function todoBanner() {
+  const n = todoItems().length, r = rawItems().filter((i) => !i.skip).length;
+  if (n) return banner('sort', `${n} ${C.plural(n, 'фото ждёт', 'фото ждут', 'фото ждут')} подписи`, `Отметьте, что на ${n > 1 ? 'них, и вещи попадут' : 'нём, и вещь попадёт'} в образы`);
+  return r ? banner('gStart', `${r} ${C.plural(r, 'вещь', 'вещи', 'вещей')} без картинки`, 'Gemini сделает их ровными, без фона') : '';
+}
+
+let showOrig = false, erasing = null;
+const opened = new Set();
+const fold = (k, title, html) => `<details data-fold="${k}" ${opened.has(k) ? 'open' : ''}><summary>${title}</summary><div class="stack">${html}</div></details>`;
+function openItem(id) {
+  const i = byId(id);
+  if (!i) return closeDlg();
+  if (!i.type) return sortNext(id);
+  const s = C.stats(state, id, today());
+  if (!(sheet?.kind === 'item' && sheet.id === id)) { showOrig = false; erasing = null; opened.clear(); }
+  const warm = ['top', 'mid', 'outer'].includes(C.slot(i)), wet = ['outer', 'shoes'].includes(C.slot(i));
+  open('item', i.name, `
+<img class="edit" data-pic="${showOrig ? `${id}:o` : id}" alt="${esc(i.name)}">
+<div class="nums" style="justify-content:center"><div><b>${s.count}</b>${C.plural(s.count, 'раз надето', 'раза надето', 'раз надето')}</div>${s.perWear ? `<div><b>${money(s.perWear)}</b>за один выход</div>` : ''}${s.last ? `<div><b>${human(s.last, { day: 'numeric', month: 'short' })}</b>последний раз</div>` : ''}</div>
+${i.pretty || i.same ? '' : '<button class="btn" style="width:100%" data-act="gSolo">Сделать картинку в Gemini</button>'}
+<button class="pill big" style="width:100%" data-act="wash">${i.wash ? 'Вернуть из стирки' : 'Отложить в стирку'}</button>
+<div>${fold('kind', 'Исправить тип и цвет', `${typeChips(i.type, 'setType')}<h3>Цвет</h3>${colorChips(i.color, 'setColor')}`)}
+${fold('more', `Название, цена${warm || wet ? ', погода' : ''}`, `<label class="f">Название<input type="text" data-set="name" maxlength="60" value="${esc(i.name)}"></label><label class="f">Цена, ${state.settings.cur}<input type="number" inputmode="decimal" min="0" data-set="price" value="${i.price ?? ''}" placeholder="Можно не указывать"></label>${warm ? `<h3>Насколько тёплая</h3><div class="row wrap">${['Лёгкая', 'Чуть греет', 'Тёплая', 'Очень тёплая'].map((l, n) => `<button class="pill" aria-pressed="${i.warm === n}" data-act="setWarm" data-v="${n}">${l}</button>`).join('')}</div>` : ''}${wet ? `<button class="check plain" data-act="rain" aria-pressed="${i.rain}"><i>${i.rain ? '✓' : ''}</i>Не промокает в дождь</button>` : ''}`)}
+${fold('pic', 'Картинка', `<div class="row wrap"><button class="pill" aria-pressed="${showOrig}" data-act="orig">Показать моё фото</button>${i.cut && !showOrig ? `<button class="pill" aria-pressed="${!!erasing}" data-act="erase">Стереть остаток фона</button>` : ''}${i.pretty ? '<button class="pill" data-act="gSolo">Сделать заново в Gemini</button>' : ''}</div>${erasing ? '<p>Коснитесь на картинке места, где остался фон. <button class="link" data-act="eraseUndo">Вернуть как было</button></p>' : ''}`)}</div>
+<div class="row between"><button class="link" data-act="del">Удалить вещь</button><button class="btn" data-act="close">Готово</button></div>`, { id });
+}
+dlg.addEventListener('toggle', (e) => { const k = e.target.dataset?.fold; if (k) e.target.open ? opened.add(k) : opened.delete(k); }, true);
+
+/* ---- поездки ---- */
+function viewTrips() {
+  document.body.dataset.tone = 'trips';
+  const t = trip && state.trips.find((x) => x.id === trip);
+  if (!t) {
+    const l = [...state.trips].sort((a, b) => (a.start < b.start ? 1 : -1));
+    return `<div class="row between"><h1>Поездки</h1><button class="btn round" data-act="newTrip" aria-label="Новая поездка">+</button></div>${l.length ? `<div style="margin-top:18px">${l.map((x) => { const all = [...new Set(x.plan.flatMap((d) => d.ids))]; return `<button class="line" style="width:100%;text-align:left;display:block" data-act="trip" data-id="${x.id}"><h2>${esc(x.city.name)}, ${days(x.days)}</h2><p>с ${human(x.start)}, в сумке ${x.packed.filter((p) => all.includes(p)).length} из ${all.length}</p></button>`; }).join('')}</div>` : '<div class="stack" style="margin-top:18px"><p>Укажите город и даты. Приложение подберёт образы на каждый день так, чтобы везти меньше вещей.</p><button class="btn" data-act="newTrip">Собрать поездку</button></div>'}`;
+  }
+  const all = things([...new Set(t.plan.flatMap((d) => d.ids))]), packed = all.filter((i) => t.packed.includes(i.id)).length;
+  return `<button class="link" data-act="trip" data-id="">Все поездки</button><h1>${esc(t.city.name)}, ${days(t.days)}</h1><p style="margin:8px 0 16px;font-weight:600">${all.length} ${C.plural(all.length, 'вещь', 'вещи', 'вещей')} на ${days(t.days)}</p>
+${t.plan.map((d, n) => `<div class="line"><div class="row between"><b>${cap(human(d.date, { weekday: 'long', day: 'numeric', month: 'short' }))}</b><span>${d.w.guess ? `примерно ${deg(d.w.feel)}` : `${deg(d.w.t ?? d.w.feel)}, ${d.w.rain ? 'дождь' : 'без дождя'}`}</span></div>${d.ids.length ? `<div class="mini" style="margin-top:8px">${things(d.ids).map((i) => `<button data-act="swapTrip" data-id="${i.id}" data-n="${n}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>` : '<p>Не хватает вещей для образа</p>'}</div>`).join('')}
+<div class="line"><h2>В сумке ${packed} из ${all.length}</h2>${all.map((i) => `<button class="check" data-act="pack" data-id="${i.id}" aria-pressed="${t.packed.includes(i.id)}"><i>${t.packed.includes(i.id) ? '✓' : ''}</i><span>${esc(i.name)}${i.wash ? ' (в стирке)' : ''}</span></button>`).join('')}</div>
+<div class="row between"><button class="pill" data-act="replan">Обновить погоду и подобрать заново</button></div><button class="link" data-act="delTrip">Удалить поездку</button>`;
+}
+async function buildTrip(t) {
+  let w = null;
+  try { w = await forecast(t.city); } catch { toast('Погода не загрузилась, подбираю примерно.'); }
+  t.plan = C.planTrip(state, t, w).days.map((d) => ({ ...d, w: { guess: false, ...d.w } }));
+}
+let draft = null;
+function tripForm() {
+  draft ??= { city: null, start: C.addDays(today(), 1), days: 3, feel: season() };
+  const far = C.diffDays(today(), draft.start) + draft.days > 16;
+  open('trip', 'Новая поездка', `<button class="pill big" style="width:100%" data-act="tripCity">${draft.city ? esc(draft.city.name) : 'Выбрать город'}</button>
+<label class="f">Первый день<input type="date" data-draft="start" min="${today()}" value="${draft.start}"></label>
+<h3>Сколько дней</h3><div class="row"><button class="pill round" data-act="tripDays" data-v="-1" aria-label="Меньше">−</button><b style="font-size:24px;min-width:40px;text-align:center">${draft.days}</b><button class="pill round" data-act="tripDays" data-v="1" aria-label="Больше">+</button></div>
+${far ? `<h3>Прогноза на все дни ещё нет. Как там примерно?</h3><div class="row wrap">${[[0, 'Мороз'], [8, 'Холодно'], [16, 'Прохладно'], [22, 'Тепло'], [29, 'Жарко']].map(([v, l]) => `<button class="pill" aria-pressed="${draft.feel === v}" data-act="tripFeel" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
+<button class="btn" style="width:100%" data-act="tripGo" ${draft.city ? '' : 'disabled'}>Подобрать вещи</button>`);
+}
+
+/* ---- покупки ---- */
+function viewBuy() {
+  document.body.dataset.tone = 'buy';
+  const t = today();
+  return `<div class="row between"><h1>Брать или нет?</h1><button class="btn round" data-act="newWish" aria-label="Добавить покупку">+</button></div>${state.wishes.length ? `<div style="margin-top:18px">${state.wishes.map((w) => { const j = C.judge(state, w); return `<button class="line row" style="width:100%;text-align:left" data-act="wish" data-id="${w.id}">${w.pic ? `<img data-pic="${w.id}" alt="" style="width:76px;height:92px;object-fit:contain">` : `<i class="sw" style="--c:${C.COLORS[w.color][1]}"></i>`}<span class="grow"><b style="font-size:18px">${esc(w.name)}</b><br>${j.matches.length ? `Сочетается с ${j.matches.length}` : 'Не с чем носить'}${j.similar.length ? ', похожая уже есть' : ''}${w.until ? `<br>${w.until > t ? `Ждём до ${human(w.until)}` : '<b>Срок вышел. Всё ещё хочется?</b>'}` : ''}</span></button>`; }).join('')}</div>` : '<div class="stack" style="margin-top:18px"><p>Добавьте вещь, которую хочется купить. Приложение покажет, с чем её носить и нет ли у вас похожей.</p><button class="btn" data-act="newWish">Добавить покупку</button></div>'}`;
+}
+let wd = null; // черновик покупки
+function wishForm() {
+  wd ??= { type: null, color: 'black', name: '', price: null, p: null };
+  open('wishNew', 'Что хочется купить?', `${wd.url ? `<img class="edit" src="${wd.url}" alt="">` : ''}<button class="pill" data-act="wishPhoto">${wd.p ? 'Другое фото' : 'Добавить фото или скриншот'}</button>
+<h3>Тип</h3>${typeChips(wd.type, 'wType')}<h3>Цвет</h3>${colorChips(wd.color, 'wColor')}
+<label class="f">Цена, ${state.settings.cur}<input type="number" inputmode="decimal" min="0" data-wish="price" value="${wd.price ?? ''}"></label>
+<button class="btn" style="width:100%" data-act="wishGo" ${wd.type ? '' : 'disabled'}>Проверить</button>`);
+}
+function openWish(id) {
+  const w = state.wishes.find((x) => x.id === id), j = C.judge(state, w), t = today();
+  const row = (l) => `<div class="mini">${l.slice(0, 12).map((i) => img(i)).join('')}</div>`;
+  open('wish', w.name, `${w.pic ? `<img class="edit" data-pic="${id}" alt="">` : ''}${w.price ? `<h2>${money(w.price)}</h2><p>Если носить раз в неделю весь год, один выход обойдётся в ${money(w.price / 52)}.</p>` : ''}
+<h3>${j.matches.length ? `Сочетается с ${j.matches.length} ${C.plural(j.matches.length, 'вашей вещью', 'вашими вещами', 'вашими вещами')}` : 'В гардеробе не с чем носить'}</h3>${row(j.matches)}
+${j.similar.length ? `<div class="box"><h3>Похожая уже есть</h3>${row(j.similar)}<p>${j.similar.slice(0, 2).map((i) => `${esc(i.name)}: без дела ${days(C.idle(state, i, t))}`).join('<br>')}</p></div>` : '<p>Похожих вещей у вас нет.</p>'}
+<div class="row"><button class="btn grow" data-act="wishWait">${w.until && w.until > t ? `Ждём до ${human(w.until)}` : 'Подождать 7 дней'}</button><button class="pill big" data-act="wishBought">Куплено</button></div><button class="link" data-act="wishDel">Удалить из списка</button>`, { id });
+}
+
+/* ---- окна ---- */
+function open(kind, title, html, data = {}) {
+  const same = sheet?.kind === kind && sheet.id === data.id, y = same ? dlg.scrollTop : 0;
+  sheet = { kind, ...data };
+  dlg.innerHTML = `<div class="head"><h2 id="dt">${esc(title)}</h2><button class="pill" data-act="close">Закрыть</button></div><div class="in">${html}</div>`;
+  dlg.setAttribute('aria-labelledby', 'dt');
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = y;
+  hydrate(dlg);
+}
+function closeDlg() { if (dlg.open) dlg.close(); }
+dlg.addEventListener('close', () => { sheet = null; erasing = null; gem = job = null; if (ready) URL.revokeObjectURL(ready.url); ready = null; if (wd?.url) URL.revokeObjectURL(wd.url); wd = null; render(); });
+dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDlg(); });
+
+function swapSheet(title, cur, on, slotName) {
+  const list = state.items.filter((i) => i.type && !on.includes(i.id) && (!slotName || (['top', 'mid'].includes(slotName) ? ['top', 'mid'].includes(C.slot(i)) : C.slot(i) === slotName)));
+  open('swap', title, `${cur ? `<div class="row wrap"><button class="pill" data-act="swapOut">Убрать из образа</button><button class="pill" data-act="item" data-id="${cur}">Открыть вещь</button></div>` : ''}${list.length ? `<div class="grid">${list.map((i) => `<button class="thing" data-act="swapIn" data-id="${i.id}">${img(i)}<b>${esc(i.name)}</b>${i.wash ? '<span>в стирке</span>' : ''}</button>`).join('')}</div>` : '<p>Других вещей для этого места пока нет.</p>'}`);
+  sheet.cur = cur;
+}
+/** Меняет вещь в образе. Если место занято другой вещью, та уходит. */
+function put(ids, cur, add) {
+  let r = ids.filter((id) => id !== cur);
+  if (add) { const s = C.slot(byId(add)); if (s !== 'other') r = r.filter((id) => C.slot(byId(id)) !== s); r.push(add); }
+  return r;
+}
+let cityFor = null;
+function citySheet(to) {
+  cityFor = to;
+  open('city', 'Город', `<label class="f">Название<input type="search" id="cityq" autocomplete="off" enterkeyhint="search" placeholder="Например, Стамбул"></label><div id="cities"></div><p style="font-size:15px">Название и координаты города уходят в погодный сервис Open-Meteo. Больше ничего.</p>`);
+  $('#cityq').focus();
+}
+let ct, found = [];
+function searchCity(q) {
+  clearTimeout(ct);
+  if (q.trim().length < 2) return;
+  ct = setTimeout(async () => {
+    const box = $('#cities');
+    try {
+      const r = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q.trim())}&count=6&language=ru`);
+      if (!box?.isConnected || $('#cityq').value !== q) return;
+      found = r.results ?? [];
+      box.innerHTML = found.length ? found.map((c, n) => `<button class="check" data-act="cityPick" data-v="${n}"><span><b>${esc(c.name)}</b> ${esc([c.admin1, c.country].filter(Boolean).join(', '))}</span></button>`).join('') : '<p>Такого города не нашлось.</p>';
+    } catch { if (box?.isConnected) box.innerHTML = '<p>Нет связи. Проверьте интернет и попробуйте ещё раз.</p>'; }
+  }, 350);
+}
+function settings() {
+  const s = state.settings, old = state.items.length && (!s.lastBackup || C.diffDays(s.lastBackup, today()) >= 30);
+  open('settings', 'Настройки', `<h3>Город для погоды</h3><button class="pill" data-act="city">${s.city ? esc(s.city.name) : 'Выбрать город'}</button>
+<h3>Валюта</h3><div class="row">${['₺', '₽', '$'].map((c) => `<button class="pill" aria-pressed="${s.cur === c}" data-act="cur" data-v="${c}">${c}</button>`).join('')}</div>
+<h3>Копия</h3><p>${old ? '<b>Пора сохранить копию.</b> ' : ''}Вещи и фото хранятся только на этом телефоне. ${s.lastBackup ? `Последняя копия: ${human(s.lastBackup)}.` : 'Копии пока нет.'}</p>
+<div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div>`);
+}
+
+/* ---- нажатия ---- */
+let onFile = null, swapCtx = null, copyFile = null;
+const curItem = () => byId(sheet?.id);
+const curTrip = () => state.trips.find((x) => x.id === trip);
+const arm = (b, text) => { if (b.dataset.sure) return true; b.dataset.sure = '1'; b.textContent = text; return false; };
+async function setItem(patch) {
+  const i = curItem(), auto = i.name === 'Новая вещь' || i.name === C.autoName(i.type, i.color);
+  Object.assign(i, patch);
+  if (auto && !('name' in patch)) i.name = C.autoName(i.type, i.color);
+  await commit(); openItem(i.id);
+}
+const A = {
+  tab(b) { tab = b.dataset.v; trip = null; render(); scrollTo(0, 0); },
+  mode(b) { onMe = b.dataset.v === '1'; localStorage.onMe = onMe ? '1' : '0'; render(); },
+  sort() { sorted = []; sortNext(); },
+  async sortAs(b) { const i = byId(sortAt), type = b.dataset.v; Object.assign(i, { type, warm: C.TYPES[type][2], name: C.autoName(type, i.color), rain: ['boots', 'coat'].includes(type) }); await commit(); sorted = [...sorted.filter((x) => x !== i.id), i.id]; look = null; sortNext(); },
+  async sortBack() { const i = byId(sorted.pop()); if (i) { i.type = null; i.name = 'Новая вещь'; await commit(); } sortNext(i?.id); },
+  async sortDrop(b) { if (!arm(b, 'Точно удалить?')) return; const id = sortAt; state.items = state.items.filter((i) => i.id !== id); await commit({ [id]: null, [`${id}:o`]: null }); sortNext(); },
+  showLook() { tab = 'today'; look = null; closeDlg(); scrollTo(0, 0); },
+  close: closeDlg, settings, city: () => citySheet('home'),
+  add() { onFile = null; $('#pickMany').click(); },
+  async wear() { const ids = currentLook(); state.wears.push({ date: today(), ids: [...ids] }); await commit(); toast('Записано. Хорошего дня!'); render(); },
+  async unwear() { const w = worn(); state.wears = state.wears.filter((x) => x !== w); await commit(); look = null; currentLook(); look.ids = w.ids; render(); },
+  next() { currentLook(); if (look.all.length < 2) return toast('Других вариантов пока нет. Добавьте ещё вещей.'); lookNo = (lookNo + 1) % look.all.length; look.ids = [...look.all[lookNo].ids]; render(); },
+  async like() { const ids = currentLook(), k = C.key(ids), had = state.looks.some((l) => C.key(l.ids) === k); state.looks = had ? state.looks.filter((l) => C.key(l.ids) !== k) : [...state.looks, { id: uid(), ids: [...ids] }]; await commit(); render(); toast(had ? 'Образ убран' : 'Образ сохранён в гардеробе'); },
+  swap(b) { if (worn()) return openItem(b.dataset.id); swapCtx = { get: currentLook, set: (v) => { look.ids = v; } }; const i = byId(b.dataset.id); swapSheet(i.name, i.id, currentLook(), C.slot(i)); },
+  addTo() { swapCtx = { get: currentLook, set: (v) => { look.ids = v; } }; swapSheet('Добавить в образ', null, currentLook(), null); },
+  swapTrip(b) { const d = curTrip().plan[+b.dataset.n], i = byId(b.dataset.id); swapCtx = { get: () => d.ids, set: (v) => { d.ids = v; } }; swapSheet(i.name, i.id, d.ids, C.slot(i)); },
+  async swapIn(b) { swapCtx.set(put(swapCtx.get(), sheet.cur, b.dataset.id)); await commit(); closeDlg(); },
+  async swapOut() { swapCtx.set(put(swapCtx.get(), sheet.cur, null)); await commit(); closeDlg(); },
+  part(b) { part = b.dataset.v; render(); }, filter(b) { filter = b.dataset.v; const x = $('.scroll')?.scrollLeft; render(); $('.scroll').scrollLeft = x; },
+  useLook(b) { const l = state.looks.find((x) => x.id === b.dataset.id); if (worn()) return toast('Сегодняшний образ уже записан. Сначала отмените его.'); currentLook(); look.ids = [...l.ids]; tab = 'today'; onMe = false; render(); scrollTo(0, 0); },
+  async dropLook(b) { state.looks = state.looks.filter((x) => x.id !== b.dataset.id); await commit(); render(); },
+  item(b) { openItem(b.dataset.id); dlg.scrollTop = 0; },
+  setType: (b) => setItem({ type: b.dataset.v, warm: C.TYPES[b.dataset.v][2] }), setColor: (b) => setItem({ color: b.dataset.v }), setWarm: (b) => setItem({ warm: +b.dataset.v }),
+  rain: () => setItem({ rain: !curItem().rain }), wash: () => setItem({ wash: !curItem().wash }),
+  orig() { showOrig = !showOrig; erasing = null; openItem(sheet.id); },
+  async erase() { erasing = erasing ? null : { before: await store.pic(sheet.id) }; openItem(sheet.id); },
+  async eraseUndo() { await commit({ [sheet.id]: erasing.before }); openItem(sheet.id); },
+  async del(b) {
+    if (!arm(b, 'Точно удалить? Вернуть нельзя')) return;
+    await drop([sheet.id]); closeDlg();
+  },
+  shoot: () => lookSheet(),
+  gStart(b) { gemItem(b.dataset.id); dlg.scrollTop = 0; },
+  gSolo() { gemItem(sheet.id, { solo: true }); dlg.scrollTop = 0; },
+  gLook() { tab = 'today'; onMe = true; localStorage.onMe = '1'; if (!worn()) look = null; lookSheet(); dlg.scrollTop = 0; },
+  gFix() { const fix = !gem.fix; if (gem.look) lookSheet({ fix }); else gemItem(gem.id, { solo: gem.solo, fix }); dlg.scrollTop = 0; },
+  gNo() { gemItem(ready.id, { solo: gem.solo, fix: true }); dlg.scrollTop = 0; },
+  async gYes() {
+    const { id, p } = ready, i = byId(id), solo = gem.solo;
+    Object.assign(i, { cut: true, pretty: true, skip: false });
+    await commit({ [id]: p.blob });
+    if (solo) openItem(id); else gemItem();
+    dlg.scrollTop = 0; toast('Картинка сохранена');
+  },
+  async gSkip() { byId(gem.id).skip = true; await commit(); gemItem(); dlg.scrollTop = 0; },
+  asPhoto() { asPhoto = !asPhoto; render(); },
+  step(b) { look.ids = C.step(state, currentLook(), b.dataset.s, +b.dataset.d); render(); },
+  async gCopy(b) {
+    if (!job) return;
+    if (await copyText(job.prompt)) { b.textContent = 'Скопировано ✓'; return toast('Запрос скопирован. Вставьте его в Gemini.'); }
+    b.outerHTML = `<textarea class="ptext" readonly rows="6">${esc(job.prompt)}</textarea><p style="margin-top:6px">Нажмите на текст и держите, затем «Выбрать все» и «Скопировать».</p>`;
+  },
+  async gShare() { if (job && (await store.give(job.file)) === 'saved') toast('Фото сохранено в загрузки. Откройте Gemini и добавьте его.'); },
+  gPick() { if (!job) return; const j = job; onFile = (f) => { toast('Обрабатываю картинку'); return j.done(f); }; $('#pick').click(); },
+  async gPaste() {
+    if (!job) return; const j = job;
+    try {
+      for (const it of await navigator.clipboard.read()) { const t = it.types.find((x) => x.startsWith('image/')); if (t) return await j.done(await it.getType(t)); }
+      toast('Картинки в буфере нет. Скопируйте её в Gemini.');
+    } catch { toast('Не получилось вставить. Выберите картинку из Фото.'); }
+  },
+  trip(b) { trip = b.dataset.id || null; render(); scrollTo(0, 0); }, newTrip() { draft = null; tripForm(); }, tripCity: () => citySheet('trip'),
+  tripDays(b) { draft.days = Math.min(14, Math.max(1, draft.days + +b.dataset.v)); tripForm(); }, tripFeel(b) { draft.feel = +b.dataset.v; tripForm(); },
+  async tripGo(b) { b.disabled = true; b.textContent = 'Подбираю'; const t = { id: uid(), ...draft, packed: [], plan: [] }; await buildTrip(t); state.trips.push(t); await commit(); trip = t.id; draft = null; closeDlg(); scrollTo(0, 0); },
+  async replan(b) { b.disabled = true; const t = curTrip(); await buildTrip(t); const all = t.plan.flatMap((d) => d.ids); t.packed = t.packed.filter((p) => all.includes(p)); await commit(); render(); toast('Образы подобраны заново'); },
+  async pack(b) { const t = curTrip(), id = b.dataset.id; t.packed = t.packed.includes(id) ? t.packed.filter((x) => x !== id) : [...t.packed, id]; await commit(); render(); },
+  async delTrip(b) { if (!arm(b, 'Точно удалить поездку?')) return; state.trips = state.trips.filter((x) => x.id !== trip); trip = null; await commit(); render(); },
+  newWish() { wd = null; wishForm(); }, wType(b) { wd.type = b.dataset.v; wishForm(); }, wColor(b) { wd.color = b.dataset.v; wishForm(); },
+  wishPhoto() { onFile = async (f) => { const p = await prepare(f); if (!wd) return; if (wd.url) URL.revokeObjectURL(wd.url); Object.assign(wd, { p, color: p.color, url: URL.createObjectURL(p.blob) }); wishForm(); }; $('#pick').click(); },
+  async wishGo() { const id = uid(), { p } = wd; state.wishes.unshift({ id, name: C.autoName(wd.type, wd.color), type: wd.type, color: wd.color, price: wd.price, added: today(), until: null, cut: !!p?.cut, pic: !!p }); await commit(p ? { [id]: p.blob, [`${id}:o`]: p.original } : null); openWish(id); },
+  wish: (b) => openWish(b.dataset.id),
+  async wishWait() { state.wishes.find((x) => x.id === sheet.id).until = C.addDays(today(), 7); await commit(); closeDlg(); toast('Напоминание появится в списке покупок через 7 дней'); },
+  async wishBought() {
+    const w = state.wishes.find((x) => x.id === sheet.id);
+    if (!w.pic) { onFile = async (f) => { const p = await prepare(f); await own(w, { cut: p.cut }, { [w.id]: p.blob, [`${w.id}:o`]: p.original }); }; toast('Выберите фото вещи'); return $('#pick').click(); }
+    await own(w, { cut: w.cut }, null);
+  },
+  async wishDel() { const id = sheet.id; state.wishes = state.wishes.filter((x) => x.id !== id); await commit({ [id]: null, [`${id}:o`]: null }); closeDlg(); },
+  async cityPick(b) {
+    const c = found[+b.dataset.v], v = { name: c.name, lat: c.latitude, lon: c.longitude };
+    if (cityFor === 'trip') { draft.city = v; return tripForm(); }
+    state.settings.city = v; state.weather = null; look = null; await commit(); closeDlg(); refreshWeather(true);
+  },
+  async cur(b) { state.settings.cur = b.dataset.v; await commit(); settings(); },
+  async backup(b) {
+    if (copyFile) { const r = await store.give(copyFile); if (r !== 'cancel') { copyFile = null; state.settings.lastBackup = today(); await commit(); settings(); toast('Копия готова'); } return; }
+    b.disabled = true; b.textContent = 'Собираю'; copyFile = await store.makeBackup(state); b.disabled = false; b.textContent = 'Сохранить копию';
+  },
+  restore(b) { if (state.items.length && !arm(b, 'Заменить всё, что есть сейчас?')) return; $('#pickCopy').click(); },
+};
+/** Удаляет вещи вместе с их картинками и снимками образов. */
+async function drop(ids) {
+  const pics = Object.fromEntries(ids.flatMap((id) => [[id, null], [`${id}:o`, null]]));
+  for (const k of shots) if (ids.some((id) => k.slice(5).split('+').includes(id))) { pics[k] = null; shots.delete(k); }
+  C.without(state, ids); look = null;
+  await commit(pics);
+}
+async function own(w, extra, pics) {
+  state.wishes = state.wishes.filter((x) => x.id !== w.id);
+  state.items.push({ id: w.id, name: w.name, type: w.type, color: w.color, price: w.price, added: today(), warm: C.TYPES[w.type][2], rain: false, wash: false, pretty: false, ...extra });
+  await commit(pics); look = null; tab = 'closet'; render(); openItem(w.id);
+}
+document.addEventListener('click', async (e) => {
+  if (erasing && e.target.matches('.edit')) return eraseTap(e);
+  const b = e.target.closest('[data-act]');
+  if (!b || b.disabled) return;
+  try { await A[b.dataset.act](b); } catch (err) { console.error(err); }
+});
+async function eraseTap(e) {
+  const el = e.target, id = sheet.id, r = el.getBoundingClientRect(), k = Math.min(r.width / el.naturalWidth, r.height / el.naturalHeight);
+  const x = (e.clientX - r.left - (r.width - el.naturalWidth * k) / 2) / k, y = (e.clientY - r.top - (r.height - el.naturalHeight * k) / 2) / k;
+  if (x < 0 || y < 0 || x >= el.naturalWidth || y >= el.naturalHeight) return;
+  const c = draw(el, 640);
+  if (!eraseAt(c, (x * c.width) / el.naturalWidth, (y * c.height) / el.naturalHeight)) return;
+  await commit({ [id]: await toBlob(trim(c), 'image/png') });
+  openItem(id);
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'cityq') searchCity(e.target.value); });
+document.addEventListener('change', async (e) => {
+  const t = e.target, v = t.value.trim();
+  if (t.dataset.set === 'name') { const i = curItem(); i.name = v || C.autoName(i.type, i.color); await commit(); $('#dt').textContent = i.name; }
+  if (t.dataset.set === 'price') { curItem().price = v && +v >= 0 ? +v : null; await commit(); }
+  if (t.dataset.draft === 'start' && v) { draft.start = v; tripForm(); }
+  if (t.dataset.wish === 'price') wd.price = v && +v >= 0 ? +v : null;
+  if (t.type !== 'file' || !t.files.length) return;
+  const files = [...t.files]; t.value = '';
+  try {
+    if (t.id === 'pickMany') await addFiles(files);
+    else if (t.id === 'pickCopy') { const c = await store.readBackup(files[0]); await store.restore(c.state, c.pics); location.reload(); }
+    else await onFile?.(files[0]);
+  } catch (err) { toast(err.message); }
+});
+
+/* ---- экран ---- */
+function render() {
+  page.innerHTML = { today: viewToday, closet: viewCloset, trips: viewTrips, buy: viewBuy }[tab]();
+  $('#tabs').innerHTML = [['today', 'Сегодня'], ['closet', 'Гардероб'], ['trips', 'Поездки'], ['buy', 'Покупки']].map(([k, l]) => `<button data-act="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}>${l}</button>`).join('');
+  $('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
+  hydrate(page);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state) { if (!dlg.open && tab === 'today' && look?.day !== today()) render(); refreshWeather(); } });
+(async () => {
+  try { state = (await store.load()) ?? C.blank(); } catch { page.innerHTML = '<h1>Не получилось открыть гардероб</h1><p style="margin-top:12px">Закройте приложение и откройте снова. В приватном режиме оно не работает.</p>'; return; }
+  try {
+    for (const k of await store.picKeys()) if (k.startsWith('look:')) shots.add(k);
+    onMe = localStorage.onMe ? localStorage.onMe === '1' : shots.size > 0;
+    const demo = state.items.map((i) => i.id).filter(C.isDemo);
+    if (demo.length) await drop(demo);
+  } catch (e) { console.error(e); }
+  render(); refreshWeather();
+  store.dropOld().catch(() => {});
+})();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
