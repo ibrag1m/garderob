@@ -8,7 +8,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const port = Number(process.env.PORT) || 5180;
 
 http.createServer(async (req, res) => {
-  const url = decodeURIComponent(req.url.split('?')[0]);
+  let url;
+  try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return res.writeHead(400).end(); }
   const file = path.join(root, url.endsWith('/') ? url + 'index.html' : url);
   if (!file.startsWith(root + path.sep) || /[\\/]\.|^[\\/]+(in|out)box/i.test(url)) return res.writeHead(403).end();
   try {
