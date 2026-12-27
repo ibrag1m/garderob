@@ -1,0 +1,45 @@
+// Одна кнопка: фото вещей -> посредник -> готовая картинка. Сервер ничего не хранит.
+import { slot } from './core.js';
+import { decode, draw, jpeg, prepare, plate, isDoll } from './image.js';
+
+const HOME = 'https://garderob.SUBDOMAIN.workers.dev/';
+const URL_ = location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8799/' : HOME;
+export class Stop extends Error {} // дальше пробовать бесполезно: лимит или нет связи
+
+async function ask(mode, things, pics) {
+  const f = new FormData();
+  f.append('mode', mode); f.append('things', JSON.stringify(things));
+  f.append('seed', crypto.getRandomValues(new Uint32Array(1))[0] % 1e9);
+  for (const p of pics) f.append('pic', p, 'p.jpg');
+  let r;
+  try { r = await fetch(URL_, { method: 'POST', body: f, signal: AbortSignal.timeout(90000) }); }
+  catch { throw new Stop('Нет связи. Проверьте интернет и нажмите ещё раз: готовое уже сохранено.'); }
+  if (r.ok) return r.blob();
+  const { error } = await r.json().catch(() => ({}));
+  if (error === 'limit') throw new Stop('На сегодня бесплатные фото закончились. Завтра они появятся снова.');
+  if (error === 'busy') throw new Stop('Слишком много фото за минуту. Подождите немного и нажмите ещё раз.');
+  throw new Error('Не получилось сделать картинку.');
+}
+/** До трёх попыток: модель изредка ошибается, и это видно по самой картинке. */
+async function tries(fn) {
+  let last;
+  for (let n = 0; n < 3; n++) {
+    try { const r = await fn(); if (r) return r; } catch (e) { if (e instanceof Stop) throw e; last = e; }
+  }
+  throw last ?? new Error('Не получилось сделать картинку.');
+}
+const small = async (b) => jpeg(draw(await decode(b), 512), 0.92);
+/** Фото вещи -> она же ровно, без фона. */
+export async function cleanItem(it, photo) {
+  const p = await small(photo);
+  return tries(async () => { const r = await prepare(await ask('item', [{ type: it.type, ...(it.sure && { color: it.color }), img: 1 }], [p])); return r.cut && r; });
+}
+/** Вещи образа -> фото манекена. Больше четырёх картинок модель не берёт, поэтому мелкое кладём на один лист. */
+export async function dressDoll(items, blobs, studio) {
+  const solo = items.length > 3 ? 2 : items.length, rest = blobs.slice(solo);
+  const pics = [await small(studio), ...(await Promise.all(blobs.slice(0, solo).map(small))), ...(rest.length ? [await plate(rest)] : [])];
+  const things = items.map((i, n) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: Math.min(n, solo) + 2 }));
+  return tries(async () => { const c = draw(await decode(await ask('look', things, pics)), 1400); return isDoll(c) && jpeg(c, 0.9); });
+}
+/** Сверху вниз: первыми идут куртка и свитер, им нужны отдельные картинки. */
+export const inOrder = (items) => { const o = ['outer', 'mid', 'top', 'bottom', 'shoes', 'hat', 'scarf', 'bag', 'other']; return [...items].sort((a, b) => o.indexOf(slot(a)) - o.indexOf(slot(b))); };

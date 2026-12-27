@@ -252,3 +252,17 @@ export async function cutLooks(file, n) {
   for (let i = 0; i < n; i++) out.push(await jpeg(part(img, i * w + (w - tall) / 2, 0, tall, ih, 1400), 0.9));
   return out;
 }
+/** Несколько мелких вещей на одном белом листе 512 на 512. */
+export async function plate(blobs) {
+  const [c, x] = paper(512, 512), cols = Math.ceil(Math.sqrt(blobs.length)), rows = Math.ceil(blobs.length / cols), w = 512 / cols, h = 512 / rows;
+  for (const [i, b] of blobs.entries()) await fit(x, b, (i % cols) * w + 8, Math.floor(i / cols) * h + 8, w - 16, h - 16);
+  return toBlob(c, 'image/jpeg', 0.94);
+}
+/** На фото манекен, а не человек: лицо гладкое и белое. */
+export function isDoll(c) {
+  const w = Math.round(c.width * 0.06), h = Math.round(c.height * 0.035);
+  const { data: d } = c.getContext('2d').getImageData(Math.round(c.width * 0.47), Math.round(c.height * 0.095), w, h);
+  let ok = 0;
+  for (let p = 0; p < d.length; p += 4) { const a = Math.min(d[p], d[p + 1], d[p + 2]); if (a > 150 && Math.max(d[p], d[p + 1], d[p + 2]) - a < 28) ok++; }
+  return ok > w * h * 0.85;
+}

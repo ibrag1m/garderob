@@ -1,0 +1,60 @@
+// Без ключей: доступ к модели даёт сам Cloudflare. Текст запроса собирается только здесь, снаружи приходят лишь тип, цвет и фото.
+const SITE = 'https://ibrag1m.github.io', MODEL = '@cf/black-forest-labs/flux-2-klein-4b', MAX = 600_000;
+const TYPE = {
+  tee: 't-shirt', shirt: 'shirt', sweater: 'sweater', hoodie: 'hoodie', jacket: 'jacket', coat: 'coat', pants: 'trousers', jeans: 'jeans', shorts: 'shorts',
+  sneakers: 'sneakers', boots: 'boots', sandals: 'sandals', hat: 'hat', scarf: 'scarf', bag: 'bag', other: 'item',
+};
+const COLOR = {
+  black: 'black', white: 'white', gray: 'grey', beige: 'beige', brown: 'brown', navy: 'dark navy', blue: 'blue', sky: 'light blue', green: 'green', khaki: 'khaki green',
+  red: 'red', wine: 'burgundy', orange: 'orange', yellow: 'yellow', pink: 'pink', purple: 'purple',
+};
+const OUTER = ['jacket', 'coat'], UPPER = ['tee', 'shirt', 'sweater', 'hoodie'];
+const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+
+/** things: [{ type, color?, img }], img: номер картинки. Возвращает текст или null, если описание неверное. */
+export function promptOf(mode, things) {
+  if (!Array.isArray(things) || !things.length || things.length > 9) return null;
+  if (!things.every((t) => has(TYPE, t?.type) && (t.color == null || has(COLOR, t.color)) && Number.isInteger(t.img) && t.img >= 1 && t.img <= 4)) return null;
+  const name = (t) => `${t.color ? `${COLOR[t.color]} ` : ''}${TYPE[t.type]}`;
+  if (mode === 'item') {
+    const n = name(things[0]);
+    return `Remove the background from image 1. Show only the ${n}, front view, straightened and centred, whole item visible, on a pure white background. Keep the same ${n}: same fabric, same print, same shape${['tee', 'sweater'].includes(things[0].type) ? ', same simple neckline, same plain edges' : ''}. Nothing added: only what is visible in the photo.`;
+  }
+  if (mode !== 'look') return null;
+  const under = things.some((t) => UPPER.includes(t.type));
+  const list = things.map((t) => `the ${name(t)} from image ${t.img}${OUTER.includes(t.type) ? (under ? ' worn open over the top' : ' zipped closed') : ''}`);
+  const all = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
+  return `Dress the white plastic mannequin from image 1. Keep the mannequin from image 1 unchanged: smooth white egg-shaped head without a face, white plastic hands, same pose, same full-body framing from head to feet, same light and blue-grey studio background. It is wearing ${all}. Copy each garment exactly as in its image, nothing added. Realistic fabric drape, natural folds and shadows. Photorealistic studio photo of a shop mannequin.`;
+}
+
+export default {
+  async fetch(req, env) {
+    const cors = { 'access-control-allow-origin': env.SITE ?? SITE, vary: 'origin' };
+    const no = (status, code) => Response.json({ error: code }, { status, headers: cors });
+    if (req.headers.get('origin') !== cors['access-control-allow-origin']) return no(403, 'origin');
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'access-control-allow-methods': 'POST' } });
+    if (req.method !== 'POST') return no(405, 'method');
+    if (+(req.headers.get('content-length') ?? Infinity) > MAX * 4 + 10_000) return no(413, 'size');
+    if (env.LIMIT && !(await env.LIMIT.limit({ key: req.headers.get('cf-connecting-ip') ?? 'x' })).success) return no(429, 'busy');
+    let mode, prompt, pics, seed;
+    try {
+      const f = await req.formData();
+      mode = f.get('mode'); prompt = promptOf(mode, JSON.parse(f.get('things')));
+      pics = f.getAll('pic'); seed = Math.abs(parseInt(f.get('seed'), 10)) % 1e9 || 1;
+    } catch { return no(400, 'form'); }
+    if (!prompt || !pics.length || pics.length > 4 || pics.some((p) => typeof p === 'string' || p.type !== 'image/jpeg' || p.size > MAX)) return no(400, 'form');
+    const out = new FormData();
+    out.append('prompt', prompt); out.append('seed', String(seed));
+    pics.forEach((p, i) => out.append(`input_image_${i}`, p, `${i}.jpg`));
+    out.append('width', mode === 'look' ? '720' : '768'); out.append('height', mode === 'look' ? '1280' : '768');
+    const body = new Response(out);
+    try {
+      const r = await env.AI.run(MODEL, { multipart: { body: body.body, contentType: body.headers.get('content-type') } });
+      const b = Uint8Array.from(atob(r.image), (c) => c.charCodeAt(0));
+      return new Response(b, { headers: { ...cors, 'content-type': b[0] === 0x89 ? 'image/png' : 'image/jpeg', 'cache-control': 'no-store' } });
+    } catch (e) {
+      const m = String(e?.message ?? e);
+      return /neuron|4006|daily|allocation/i.test(m) ? no(429, 'limit') : no(502, 'model');
+    }
+  },
+};

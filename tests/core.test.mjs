@@ -160,3 +160,14 @@ test('разрезание листа: кусок целиком уходит в
   const o = share(d, w, h, [{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }]);
   assert.equal(o[5 * w + 11], 1); assert.equal(o[2 * w + 17], 2); assert.equal(o[0], 0);
 });
+test('посредник: запрос собирается только из известных слов', async () => {
+  const { promptOf, default: w } = await import('../server/worker.js');
+  const p = promptOf('look', [{ type: 'jacket', color: 'black', img: 2 }, { type: 'sweater', img: 3 }, { type: 'pants', img: 4 }]);
+  assert.match(p, /the black jacket from image 2 worn open over the top, the sweater from image 3 and the trousers from image 4/);
+  assert.match(promptOf('look', [{ type: 'coat', img: 2 }]), /zipped closed/);
+  for (const t of [[{ type: 'gun', img: 2 }], [{ type: 'constructor', img: 2 }], [{ type: 'tee', color: 'x', img: 2 }], [{ type: 'tee', img: 9 }], [], null]) assert.equal(promptOf('look', t), null);
+  assert.equal(promptOf('draw', [{ type: 'tee', img: 2 }]), null);
+  const ask = (o, body) => w.fetch(new Request('https://x.dev/', { method: 'POST', headers: { origin: o, 'content-length': '10' }, body }), {});
+  assert.equal((await ask('https://evil.example', 'x')).status, 403);
+  assert.equal((await ask('https://ibrag1m.github.io', 'x')).status, 400);
+});

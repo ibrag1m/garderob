@@ -1,6 +1,7 @@
 import * as C from './core.js';
 import * as store from './store.js';
 import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf, allSheet, cutAll, looksSheet, cutLooks } from './image.js';
+import { cleanItem, dressDoll, inOrder, Stop } from './api.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const page = $('#page'), dlg = $('#dlg');
@@ -92,7 +93,7 @@ function viewToday() {
     const [t, d, act, btn] = left ? ['Осталось отметить, что на фото', `Загружено ${left} фото. На каждое одно нажатие: футболка, джинсы, ботинки.`, 'sort', 'Начать']
       : n ? ['Для образа не хватает вещей', `Добавьте ещё ${missing().join(' и ')}.`, 'add', 'Добавить фото']
       : ['Сфотографируйте свои вещи', 'Одна вещь на фото, целиком, при дневном свете. Можно выбрать сразу несколько. Обувь снимайте парой. Для начала хватит пары футболок, джинсов и обуви.', 'add', 'Добавить фото'];
-    return `<div class="row between"><h1>Гардероб</h1>${temp}</div><div class="stack" style="margin-top:14vh"><h2>${t}</h2><p>${d}</p><button class="btn" style="width:100%" data-act="${act}">${btn}</button><p style="font-size:15px">Фото хранятся только на этом телефоне.</p></div>`;
+    return `<div class="row between"><h1>Гардероб</h1>${temp}</div><div class="stack" style="margin-top:14vh"><h2>${t}</h2><p>${d}</p><button class="btn" style="width:100%" data-act="${act}">${btn}</button><p style="font-size:15px">Гардероб хранится только на этом телефоне.</p></div>`;
   }
   const pills = `<div class="row" style="gap:8px"><button class="pill" aria-pressed="${!onMe}" data-act="mode" data-v="0">Раскладка</button><button class="pill" aria-pressed="${onMe}" data-act="mode" data-v="1">На манекене</button></div>`;
   if (!ids.length) return `<div class="row between">${pills}${temp}</div><div class="stack" style="margin-top:14vh"><h2>Подходящего образа нет</h2><p>Возможно, вещи в стирке. Верните их в гардероб или добавьте новые.</p><button class="btn" data-act="tab" data-v="closet">Открыть гардероб</button></div>`;
@@ -111,13 +112,76 @@ function mannequin(ids) {
   if (shot && asPhoto) {
     document.body.dataset.tone = 'photo';
     if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
-    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="shoot" data-one="1">Переделать фото</button></div>`;
+    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="dressNow">Переделать фото</button></div>`;
   }
   const all = things(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
-  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft"><p><b>Это набросок:</b> вещи просто наложены на манекен. Чтобы они сидели по-настоящему, сделайте фото один раз, дальше оно будет появляться само.</p><button class="btn" style="width:100%" data-act="shoot">${C.toShoot(state, ids, shots, look?.all?.map((l) => l.ids)).length > 1 ? 'Сделать настоящие фото образов' : 'Сделать настоящее фото'}</button></div>`}${roughBox(rough)}`;
+  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft"><button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
 }
 
-/* ---- Gemini: запрос, фото, результат ---- */
+/* ---- одна кнопка: приложение само делает вещи ровными и одевает манекен ---- */
+let busy = null; // { done, all, text }
+function showBusy() {
+  if (sheet?.kind === 'busy') { $('#bt').textContent = busy.text; $('#bp').value = busy.done; $('#bp').max = busy.all; return; }
+  open('busy', 'Одеваю манекен', `<p id="bt" role="status" style="margin-top:0">${esc(busy.text)}</p><progress id="bp" max="${busy.all}" value="${busy.done}" aria-label="Готово"></progress><p>Обычно меньше минуты. Не сворачивайте приложение.</p>`);
+}
+const tick = (text, add = 0) => { if (!busy) return; busy.done += add; busy.text = text; if (sheet?.kind === 'busy') showBusy(); };
+async function shootLook(ids, room) {
+  const its = inOrder(things(ids)), k = lookKey(ids);
+  const blob = await dressDoll(its, await Promise.all(its.map((i) => store.pic(i.id))), room);
+  if (!ids.every(byId)) return; // вещь успели удалить
+  await commit({ [k]: blob }); shots.add(k);
+}
+/** Вещи по две сразу, потом образ на экране и два соседних по стрелкам. Готовое сохраняется сразу. */
+async function auto(opt = {}) {
+  if (busy) return showBusy();
+  const raw = opt.items ?? (opt.ids ? [] : rawItems()), bad = [];
+  busy = { done: 0, all: raw.length + 1, text: raw.length ? 'Делаю вещи ровными' : 'Надеваю вещи' };
+  showBusy();
+  let stop = null, shown = false;
+  try {
+    const queue = [...raw];
+    await Promise.all([1, 2].map(async () => {
+      for (let i; !stop && (i = queue.shift());) {
+        try {
+          const p = await cleanItem(i, (await store.pic(`${i.id}:o`)) ?? (await store.pic(i.id)));
+          if (!byId(i.id)) continue;
+          const auto1 = i.name === C.autoName(i.type, i.color), pics = { [i.id]: p.blob };
+          Object.assign(i, { cut: true, pretty: true, skip: false, ...(i.sure ? {} : { color: p.color }) });
+          if (auto1) i.name = C.autoName(i.type, i.color);
+          for (const k of shots) if (k.slice(5).split('+').includes(i.id)) { pics[k] = null; shots.delete(k); }
+          await commit(pics);
+        } catch (e) { if (e instanceof Stop) stop = e; else bad.push(i.name); }
+        tick(`Вещи: готово ${Math.min(busy.done + 1, raw.length)} из ${raw.length}`, 1);
+      }
+    }));
+    if (stop) throw stop;
+    if (!opt.ids && !worn() && raw.length) look = null;
+    const ids = [...(opt.ids ?? currentLook())];
+    if (ids.length && things(ids).every((i) => i.cut) && !missing().length) {
+      tick('Надеваю вещи на манекен');
+      await shootLook(ids, await studio());
+      shown = true;
+    }
+  } catch (e) { stop = e; }
+  busy = null;
+  if (stop) return failed(stop, opt);
+  if (shown) { tab = 'today'; onMe = asPhoto = true; localStorage.onMe = '1'; }
+  if (opt.back && byId(opt.back)) openItem(opt.back); else if (sheet?.kind === 'busy') closeDlg(); else render();
+  if (shown && !opt.back) scrollTo(0, 0);
+  toast(bad.length ? `Не получилось: ${bad.join(', ')}. Попробуйте ещё раз или снимите при свете.` : shown ? 'Готово. Меняйте вещи стрелками.' : missing().length ? `Вещи готовы. Для образа добавьте ${missing().join(' и ')}.` : 'Готово', bad.length ? 7000 : 3200);
+  if (shown && !opt.ids) nearby();
+}
+/** Соседние по стрелкам образы готовим тихо, пока человек смотрит на первый. */
+async function nearby() {
+  try { const room = await studio(); for (const ids of C.toShoot(state, currentLook(), shots, [], 2)) { await shootLook(ids, room); if (!dlg.open && tab === 'today') render(); } } catch {}
+}
+function failed(e, opt) {
+  retry = opt;
+  open('fail', 'Не получилось', `<p style="margin-top:0">${esc(e.message)}</p><button class="btn" style="width:100%" data-act="again">Попробовать ещё раз</button><button class="pill big" style="width:100%" data-act="close">Позже</button><button class="link" data-act="byHand">Сделать самому через Gemini</button>`);
+}
+let retry = {};
+
+/* ---- запасной путь вручную через Gemini: запрос, фото, результат ---- */
 let job = null;     // { prompt, file, done(file) }
 let gem = null;     // что делаем: { id } вещь или { look } образ; solo: вернуться в карточку; fix: исправляем вторым запросом
 let ready = null;   // картинка, которую человек сравнивает со своим фото
@@ -263,7 +327,7 @@ ${list.length ? `<div class="grid">${list.map((i) => { const s = C.stats(state, 
 /** Вещи с фоном на манекен не надеть: предлагаем сделать для них картинку. */
 const roughBox = (all) => {
   const rough = all.filter((i) => !i.same);
-  return rough.length ? `<div class="uncut"><p><b>Этих вещей пока нет на манекене</b><br>Они ещё с фоном. Gemini уберёт его и сделает вещь ровной.</p><div class="mini">${rough.map((i) => `<button data-act="item" data-id="${i.id}" aria-label="${esc(i.name)}, открыть">${img(i)}</button>`).join('')}</div><button class="btn" style="width:100%;margin-top:12px" data-act="gStart" data-id="${rough[0].id}">Сделать картинку</button></div>` : '';
+  return rough.length ? `<div class="uncut"><p><b>Этих вещей пока нет на манекене</b><br>Они ещё с фоном. Приложение уберёт его само.</p><div class="mini">${rough.map((i) => `<button data-act="item" data-id="${i.id}" aria-label="${esc(i.name)}, открыть">${img(i)}</button>`).join('')}</div><button class="btn" style="width:100%;margin-top:12px" data-act="auto">Одеть манекен</button></div>` : '';
 };
 async function addFiles(files) {
   const made = [];
@@ -304,16 +368,17 @@ function missing() {
   return [!has('top', 'mid') && 'верх: футболку, рубашку или свитер', !has('bottom') && 'низ: брюки или джинсы'].filter(Boolean);
 }
 function sortDone() {
-  const n = sorted.length, m = missing(), raw = rawItems().filter((i) => !i.skip).length;
+  const n = sorted.length, m = missing(), raw = rawItems().length;
   sorted = [];
   if (!n) return closeDlg();
-  open('done', 'Готово', `<h2>${n} ${C.plural(n, 'вещь добавлена', 'вещи добавлены', 'вещей добавлено')}</h2><p>${m.length ? `Чтобы собрать образ, добавьте ещё ${m.join(' и ')}.` : 'Теперь приложение само соберёт из них образ.'}</p>${raw ? '<p>Следующий шаг: превратить фото в ровные картинки без фона. Их бесплатно делает Gemini, нужен ваш аккаунт Google.</p>' : ''}<button class="btn" style="width:100%" data-act="${raw ? 'gStart' : m.length ? 'add' : 'showLook'}">${raw ? 'Сделать картинки' : m.length ? 'Добавить фото' : 'Показать образ'}</button><button class="pill big" style="width:100%" data-act="${raw && m.length ? 'add' : 'close'}">${raw && m.length ? 'Сначала добавить ещё фото' : 'Посмотреть все вещи'}</button>`);
+  render();
+  open('done', 'Готово', `<h2>${n} ${C.plural(n, 'вещь добавлена', 'вещи добавлены', 'вещей добавлено')}</h2><p>${m.length ? `Чтобы собрать образ, добавьте ещё ${m.join(' и ')}.` : 'Осталось нажать одну кнопку.'}</p>${raw ? '<p style="font-size:15px">Для этого фото вещей уйдут в сервис Cloudflare. По его правилам, там они не хранятся.</p>' : ''}<button class="btn" style="width:100%" data-act="${raw ? 'auto' : m.length ? 'add' : 'showLook'}">${raw ? (m.length ? 'Убрать фон с фото' : 'Одеть манекен') : m.length ? 'Добавить фото' : 'Показать образ'}</button><button class="pill big" style="width:100%" data-act="${raw && m.length ? 'add' : 'close'}">${raw && m.length ? 'Сначала добавить ещё фото' : 'Посмотреть все вещи'}</button>`);
 }
 const banner = (act, title, text) => `<button class="banner" data-act="${act}"><span><b>${title}</b><br>${text}</span><span class="btn">Начать</span></button>`;
 function todoBanner() {
-  const n = todoItems().length, r = rawItems().filter((i) => !i.skip).length;
+  const n = todoItems().length, r = rawItems().length;
   if (n) return banner('sort', `${n} ${C.plural(n, 'фото ждёт', 'фото ждут', 'фото ждут')} подписи`, `Отметьте, что на ${n > 1 ? 'них, и вещи попадут' : 'нём, и вещь попадёт'} в образы`);
-  return r ? banner('gStart', `${r} ${C.plural(r, 'вещь', 'вещи', 'вещей')} без картинки`, r > 1 ? 'Один заход в Gemini, и все они на манекене' : 'Gemini сделает её ровной, без фона') : '';
+  return r ? banner('auto', `${r} ${C.plural(r, 'новая вещь', 'новые вещи', 'новых вещей')}`, 'Приложение само наденет на манекен') : '';
 }
 
 let showOrig = false, erasing = null;
@@ -329,11 +394,11 @@ function openItem(id) {
   open('item', i.name, `
 <img class="edit" data-pic="${showOrig ? `${id}:o` : id}" alt="${esc(i.name)}">
 <div class="nums" style="justify-content:center"><div><b>${s.count}</b>${C.plural(s.count, 'раз надето', 'раза надето', 'раз надето')}</div>${s.perWear ? `<div><b>${money(s.perWear)}</b>за один выход</div>` : ''}${s.last ? `<div><b>${human(s.last, { day: 'numeric', month: 'short' })}</b>последний раз</div>` : ''}</div>
-${i.pretty || i.same ? '' : '<button class="btn" style="width:100%" data-act="gSolo">Сделать картинку в Gemini</button>'}
+${i.pretty || i.same ? '' : '<button class="btn" style="width:100%" data-act="redo">Убрать фон</button>'}
 <button class="pill big" style="width:100%" data-act="wash">${i.wash ? 'Вернуть из стирки' : 'Отложить в стирку'}</button>
 <div>${fold('kind', 'Исправить тип и цвет', `${typeChips(i.type, 'setType')}<h3>Цвет</h3>${colorChips(i.color, 'setColor')}`)}
 ${fold('more', `Название, цена${warm || wet ? ', погода' : ''}`, `<label class="f">Название<input type="text" data-set="name" maxlength="60" value="${esc(i.name)}"></label><label class="f">Цена, ${state.settings.cur}<input type="number" inputmode="decimal" min="0" data-set="price" value="${i.price ?? ''}" placeholder="Можно не указывать"></label>${warm ? `<h3>Насколько тёплая</h3><div class="row wrap">${['Лёгкая', 'Чуть греет', 'Тёплая', 'Очень тёплая'].map((l, n) => `<button class="pill" aria-pressed="${i.warm === n}" data-act="setWarm" data-v="${n}">${l}</button>`).join('')}</div>` : ''}${wet ? `<button class="check plain" data-act="rain" aria-pressed="${i.rain}"><i>${i.rain ? '✓' : ''}</i>Не промокает в дождь</button>` : ''}`)}
-${fold('pic', 'Картинка', `<div class="row wrap"><button class="pill" aria-pressed="${showOrig}" data-act="orig">Показать моё фото</button>${i.cut && !showOrig ? `<button class="pill" aria-pressed="${!!erasing}" data-act="erase">Стереть остаток фона</button>` : ''}${i.pretty ? '<button class="pill" data-act="gSolo">Сделать заново в Gemini</button>' : ''}</div>${erasing ? '<p>Коснитесь на картинке места, где остался фон. <button class="link" data-act="eraseUndo">Вернуть как было</button></p>' : ''}`)}</div>
+${fold('pic', 'Картинка', `<div class="row wrap"><button class="pill" aria-pressed="${showOrig}" data-act="orig">Показать моё фото</button>${i.cut && !showOrig ? `<button class="pill" aria-pressed="${!!erasing}" data-act="erase">Стереть остаток фона</button>` : ''}${i.pretty ? '<button class="pill" data-act="redo">Сделать заново</button>' : ''}<button class="pill" data-act="gSolo">Сделать через Gemini</button></div>${erasing ? '<p>Коснитесь на картинке места, где остался фон. <button class="link" data-act="eraseUndo">Вернуть как было</button></p>' : ''}`)}</div>
 <div class="row between"><button class="link" data-act="del">Удалить вещь</button><button class="btn" data-act="close">Готово</button></div>`, { id });
 }
 dlg.addEventListener('toggle', (e) => { const k = e.target.dataset?.fold; if (k) e.target.open ? opened.add(k) : opened.delete(k); }, true);
@@ -440,7 +505,7 @@ function settings() {
   const s = state.settings, old = state.items.length && (!s.lastBackup || C.diffDays(s.lastBackup, today()) >= 30);
   open('settings', 'Настройки', `<h3>Город для погоды</h3><button class="pill" data-act="city">${s.city ? esc(s.city.name) : 'Выбрать город'}</button>
 <h3>Валюта</h3><div class="row">${['₺', '₽', '$'].map((c) => `<button class="pill" aria-pressed="${s.cur === c}" data-act="cur" data-v="${c}">${c}</button>`).join('')}</div>
-<h3>Копия</h3><p>${old ? '<b>Пора сохранить копию.</b> ' : ''}Вещи и фото хранятся только на этом телефоне. ${s.lastBackup ? `Последняя копия: ${human(s.lastBackup)}.` : 'Копии пока нет.'}</p>
+<h3>Копия</h3><p>${old ? '<b>Пора сохранить копию.</b> ' : ''}Гардероб хранится только на этом телефоне. Чтобы одеть манекен, фото вещей уходят в сервис Cloudflare, по его правилам там они не хранятся. ${s.lastBackup ? `Последняя копия: ${human(s.lastBackup)}.` : 'Копии пока нет.'}</p>
 <div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div>`);
 }
 
@@ -478,7 +543,7 @@ const A = {
   useLook(b) { const l = state.looks.find((x) => x.id === b.dataset.id); if (worn()) return toast('Сегодняшний образ уже записан. Сначала отмените его.'); currentLook(); look.ids = [...l.ids]; tab = 'today'; onMe = false; render(); scrollTo(0, 0); },
   async dropLook(b) { state.looks = state.looks.filter((x) => x.id !== b.dataset.id); await commit(); render(); },
   item(b) { openItem(b.dataset.id); dlg.scrollTop = 0; },
-  setType: (b) => setItem({ type: b.dataset.v, warm: C.TYPES[b.dataset.v][2] }), setColor: (b) => setItem({ color: b.dataset.v }), setWarm: (b) => setItem({ warm: +b.dataset.v }),
+  setType: (b) => setItem({ type: b.dataset.v, warm: C.TYPES[b.dataset.v][2] }), setColor: (b) => setItem({ color: b.dataset.v, sure: true }), setWarm: (b) => setItem({ warm: +b.dataset.v }),
   rain: () => setItem({ rain: !curItem().rain }), wash: () => setItem({ wash: !curItem().wash }),
   orig() { showOrig = !showOrig; erasing = null; openItem(sheet.id); },
   async erase() { erasing = erasing ? null : { before: await store.pic(sheet.id) }; openItem(sheet.id); },
@@ -487,6 +552,9 @@ const A = {
     if (!arm(b, 'Точно удалить? Вернуть нельзя')) return;
     await drop([sheet.id]); closeDlg();
   },
+  auto() { auto(); }, again() { auto(retry); }, dressNow() { auto({ ids: [...currentLook()] }); },
+  redo() { auto({ items: [curItem()], back: sheet.id }); },
+  byHand() { if (rawItems().length) gemAll(); else looksGem(); dlg.scrollTop = 0; },
   shoot(b) { if (b.dataset.one) lookSheet(); else looksGem(); dlg.scrollTop = 0; },
   gOne() { lookSheet(); dlg.scrollTop = 0; },
   gStart() { gemAll(); dlg.scrollTop = 0; },

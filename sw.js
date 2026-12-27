@@ -1,6 +1,6 @@
 // Офлайн: файлы берутся из кэша. Поменяли файлы приложения - поднимите VERSION.
-const VERSION = 'garderob-v25';
-const SHELL = ['./', './index.html', './app.css', './manifest.webmanifest', './js/app.js', './js/core.js', './js/image.js', './img/maneken.webp', './img/studio.jpg', './js/store.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
+const VERSION = 'garderob-v26';
+const SHELL = ['./', './index.html', './app.css', './manifest.webmanifest', './js/app.js', './js/core.js', './js/image.js', './js/api.js', './img/maneken.webp', './img/studio.jpg', './js/store.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

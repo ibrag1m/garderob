@@ -191,7 +191,7 @@ export function sanitize(raw) {
   const s = blank();
   const today = iso(new Date());
   const thing = (i) => ({ id: i.id, name: str(i.name) || 'Вещь', type: Object.hasOwn(TYPES, i.type) ? i.type : null, color: Object.hasOwn(COLORS, i.color) ? i.color : 'gray', price: num(i.price, 0, 1e9, null), added: isDate(i.added) ? i.added : today });
-  s.items = arr(raw.items).filter((i) => i && idOk(i.id)).map((i) => ({ ...thing(i), warm: num(i.warm, 0, 3, 1), rain: !!i.rain, wash: !!i.wash, cut: !!i.cut, pretty: !!i.pretty, skip: !!i.skip, same: !!i.same }));
+  s.items = arr(raw.items).filter((i) => i && idOk(i.id)).map((i) => ({ ...thing(i), warm: num(i.warm, 0, 3, 1), rain: !!i.rain, wash: !!i.wash, cut: !!i.cut, pretty: !!i.pretty, skip: !!i.skip, same: !!i.same, sure: !!i.sure }));
   const known = new Set(s.items.map((i) => i.id));
   const ids = (v) => [...new Set(arr(v).filter((x) => known.has(x)))];
   s.wears = arr(raw.wears).filter((w) => w && isDate(w.date)).map((w) => ({ date: w.date, ids: ids(w.ids) })).filter((w) => w.ids.length);

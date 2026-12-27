@@ -1,0 +1,9 @@
+{
+  // Посредник: принимает фото вещей, просит модель Cloudflare одеть манекен, возвращает картинку. Ничего не хранит.
+  "name": "garderob",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "ai": { "binding": "AI" },
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } }],
+  "observability": { "enabled": false }
+}
