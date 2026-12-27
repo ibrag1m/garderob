@@ -506,7 +506,7 @@ function settings() {
   open('settings', 'Настройки', `<h3>Город для погоды</h3><button class="pill" data-act="city">${s.city ? esc(s.city.name) : 'Выбрать город'}</button>
 <h3>Валюта</h3><div class="row">${['₺', '₽', '$'].map((c) => `<button class="pill" aria-pressed="${s.cur === c}" data-act="cur" data-v="${c}">${c}</button>`).join('')}</div>
 <h3>Копия</h3><p>${old ? '<b>Пора сохранить копию.</b> ' : ''}Гардероб хранится только на этом телефоне. Чтобы одеть манекен, фото вещей уходят в сервис Cloudflare, по его правилам там они не хранятся. ${s.lastBackup ? `Последняя копия: ${human(s.lastBackup)}.` : 'Копии пока нет.'}</p>
-<div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div>`);
+<div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div><p style="font-size:15px">Версия ${C.VERSION}</p>`);
 }
 
 /* ---- нажатия ---- */

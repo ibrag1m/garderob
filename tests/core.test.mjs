@@ -171,3 +171,7 @@ test('посредник: запрос собирается только из и
   assert.equal((await ask('https://evil.example', 'x')).status, 403);
   assert.equal((await ask('https://ibrag1m.github.io', 'x')).status, 400);
 });
+test('версия в настройках та же, что в sw.js', async () => {
+  const { readFile } = await import('node:fs/promises');
+  assert.match(await readFile(new URL('../sw.js', import.meta.url), 'utf8'), new RegExp(`garderob-v${C.VERSION}'`));
+});

@@ -1,4 +1,5 @@
 // Логика без экрана и без сети: типы вещей, цвета, подбор образов, поездки, покупки.
+export const VERSION = 27; // та же цифра, что в sw.js
 export const TYPES = {
   tee: ['Футболка', 'top', 0], shirt: ['Рубашка', 'top', 1], sweater: ['Свитер', 'mid', 2], hoodie: ['Худи', 'mid', 2],
   jacket: ['Куртка', 'outer', 2], coat: ['Пальто или парка', 'outer', 3], pants: ['Брюки', 'bottom', 1], jeans: ['Джинсы', 'bottom', 1],
