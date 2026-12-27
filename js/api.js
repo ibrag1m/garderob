@@ -2,7 +2,7 @@
 import { slot } from './core.js';
 import { decode, draw, jpeg, prepare, plate, isDoll } from './image.js';
 
-const HOME = 'https://garderob.SUBDOMAIN.workers.dev/';
+const HOME = 'https://garderob.moy-garderob.workers.dev/';
 const URL_ = location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8799/' : HOME;
 export class Stop extends Error {} // дальше пробовать бесполезно: лимит или нет связи
 
