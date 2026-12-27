@@ -8,11 +8,11 @@ const COLOR = {
   black: 'black', white: 'white', gray: 'grey', beige: 'beige', brown: 'brown', navy: 'dark navy', blue: 'blue', sky: 'light blue', green: 'green', khaki: 'khaki green',
   red: 'red', wine: 'burgundy', orange: 'orange', yellow: 'yellow', pink: 'pink', purple: 'purple',
 };
-const OUTER = ['jacket', 'coat'], UPPER = ['tee', 'shirt', 'sweater', 'hoodie'];
+const OUTER = ['jacket', 'coat'], UPPER = ['tee', 'shirt', 'sweater', 'hoodie'], LOWER = ['pants', 'jeans', 'shorts'];
 const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 
 /** things: [{ type, color?, img }], img: номер картинки. Возвращает текст или null, если описание неверное. */
-export function promptOf(mode, things) {
+export function promptOf(mode, things, tuck = false) {
   if (!Array.isArray(things) || !things.length || things.length > 9) return null;
   if (!things.every((t) => has(TYPE, t?.type) && (t.color == null || has(COLOR, t.color)) && Number.isInteger(t.img) && t.img >= 1 && t.img <= 4)) return null;
   const name = (t) => `${t.color ? `${COLOR[t.color]} ` : ''}${TYPE[t.type]}`;
@@ -22,9 +22,17 @@ export function promptOf(mode, things) {
   }
   if (mode !== 'look') return null;
   const under = things.some((t) => UPPER.includes(t.type));
-  const list = things.map((t) => `the ${name(t)} from image ${t.img}${OUTER.includes(t.type) ? (under ? ' worn open over the top' : ' zipped closed') : ''}`);
-  const all = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
-  return `Dress the white plastic mannequin from image 1. Keep the mannequin from image 1 unchanged: smooth white egg-shaped head without a face, white plastic hands, same pose, same full-body framing from head to feet, same light and blue-grey studio background. It is wearing ${all}. Copy each garment exactly as in its image, nothing added. Realistic fabric drape, natural folds and shadows. Photorealistic studio photo of a shop mannequin.`;
+  const up = things.find((t) => ['sweater', 'hoodie'].includes(t.type)) ?? things.find((t) => UPPER.includes(t.type)), low = things.find((t) => LOWER.includes(t.type));
+  const on = (t) => `the ${name(t)} from image ${t.img}`, both = up && low, rest = things.filter((t) => !both || (t !== up && t !== low));
+  const list = [
+    ...(both ? [tuck ? `${on(up)} fully tucked into the high waistband of ${on(low)}` : `${on(up)} untucked, over ${on(low)}`] : []),
+    ...rest.map((t) => `${on(t)}${OUTER.includes(t.type) ? (under ? ' worn open over the top' : ' zipped closed') : ''}`),
+  ];
+  const all = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0], u = both && TYPE[up.type], l = both && TYPE[low.type];
+  const hem = !both ? '' : tuck
+    ? ` The ${u} goes inside the ${l} all the way around the waist, the ${u} hem is not visible. The entire ${l} waistband with its ${low.type === 'pants' ? 'drawstring or button' : 'button'} is visible on top of the ${u}, in a straight horizontal line at the waist.`
+    : ` The ${u} is long: it falls straight down past the waist to the hips, its full even hem lies outside on top of the ${l}. The waistband is completely covered by the ${u}.`;
+  return `Dress the white plastic mannequin from image 1. It is wearing ${all}.${hem} Keep the mannequin from image 1 unchanged: smooth white egg-shaped head without a face, white plastic hands, same pose, same full-body framing from head to feet, same light and blue-grey studio background. Copy each garment exactly as in its image, nothing added. Realistic fabric drape, natural folds and shadows. Photorealistic studio photo of a shop mannequin.`;
 }
 
 export default {
@@ -39,7 +47,7 @@ export default {
     let mode, prompt, pics, seed;
     try {
       const f = await req.formData();
-      mode = f.get('mode'); prompt = promptOf(mode, JSON.parse(f.get('things')));
+      mode = f.get('mode'); prompt = promptOf(mode, JSON.parse(f.get('things')), f.get('tuck') === '1');
       pics = f.getAll('pic'); seed = Math.abs(parseInt(f.get('seed'), 10)) % 1e9 || 1;
     } catch { return no(400, 'form'); }
     if (!prompt || !pics.length || pics.length > 4 || pics.some((p) => typeof p === 'string' || p.type !== 'image/jpeg' || p.size > MAX)) return no(400, 'form');

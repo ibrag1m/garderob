@@ -266,3 +266,9 @@ export function isDoll(c) {
   for (let p = 0; p < d.length; p += 4) { const a = Math.min(d[p], d[p + 1], d[p + 2]); if (a > 150 && Math.max(d[p], d[p + 1], d[p + 2]) - a < 28) ok++; }
   return ok > w * h * 0.85;
 }
+/** Заправленной вещи прячем нижний край: иначе модель рисует его поверх брюк. */
+export async function hideHem(blob) {
+  const c = draw(await decode(blob), 900);
+  c.getContext('2d').clearRect(c.width * 0.2, c.height * 0.8, c.width * 0.6, c.height * 0.2);
+  return toBlob(c, 'image/png');
+}

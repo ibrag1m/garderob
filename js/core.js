@@ -1,5 +1,5 @@
 // Логика без экрана и без сети: типы вещей, цвета, подбор образов, поездки, покупки.
-export const VERSION = 27; // та же цифра, что в sw.js
+export const VERSION = 28; // та же цифра, что в sw.js
 export const TYPES = {
   tee: ['Футболка', 'top', 0], shirt: ['Рубашка', 'top', 1], sweater: ['Свитер', 'mid', 2], hoodie: ['Худи', 'mid', 2],
   jacket: ['Куртка', 'outer', 2], coat: ['Пальто или парка', 'outer', 3], pants: ['Брюки', 'bottom', 1], jeans: ['Джинсы', 'bottom', 1],
@@ -202,6 +202,7 @@ export function sanitize(raw) {
     plan: arr(t.plan).filter((d) => d && isDate(d.date)).map((d) => ({ date: d.date, ids: ids(d.ids), w: { feel: num(d.w?.feel, -60, 60, 15), t: num(d.w?.t, -60, 60, null), rain: !!d.w?.rain, guess: !!d.w?.guess } })),
   }));
   s.wishes = arr(raw.wishes).filter((w) => w && idOk(w.id)).map((w) => ({ ...thing(w), until: isDate(w.until) ? w.until : null, cut: !!w.cut, pic: !!w.pic })).filter((w) => w.type);
+  s.tuck = arr(raw.tuck).filter((k) => typeof k === 'string' && k.split('+').every((x) => known.has(x)));
   const st = raw.settings ?? {};
   s.settings = { city: st.city ? city(st.city) : null, cur: ['₺', '₽', '$'].includes(st.cur) ? st.cur : '₺', lastBackup: isDate(st.lastBackup) ? st.lastBackup : null };
   return s;
@@ -269,6 +270,7 @@ export function without(state, gone) {
   state.items = state.items.filter((i) => !g.has(i.id));
   state.wears = state.wears.map((w) => ({ ...w, ids: no(w.ids) })).filter((w) => w.ids.length);
   state.looks = state.looks.filter((l) => !l.ids.some((id) => g.has(id)));
+  state.tuck = (state.tuck ?? []).filter((k) => !k.split('+').some((id) => g.has(id)));
   for (const t of state.trips) { t.packed = no(t.packed); for (const d of t.plan) d.ids = no(d.ids); }
   return state;
 }

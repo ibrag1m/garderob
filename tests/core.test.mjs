@@ -163,7 +163,7 @@ test('разрезание листа: кусок целиком уходит в
 test('посредник: запрос собирается только из известных слов', async () => {
   const { promptOf, default: w } = await import('../server/worker.js');
   const p = promptOf('look', [{ type: 'jacket', color: 'black', img: 2 }, { type: 'sweater', img: 3 }, { type: 'pants', img: 4 }]);
-  assert.match(p, /the black jacket from image 2 worn open over the top, the sweater from image 3 and the trousers from image 4/);
+  assert.match(p, /the sweater from image 3 untucked, over the trousers from image 4 and the black jacket from image 2 worn open over the top/);
   assert.match(promptOf('look', [{ type: 'coat', img: 2 }]), /zipped closed/);
   for (const t of [[{ type: 'gun', img: 2 }], [{ type: 'constructor', img: 2 }], [{ type: 'tee', color: 'x', img: 2 }], [{ type: 'tee', img: 9 }], [], null]) assert.equal(promptOf('look', t), null);
   assert.equal(promptOf('draw', [{ type: 'tee', img: 2 }]), null);
@@ -174,4 +174,12 @@ test('посредник: запрос собирается только из и
 test('версия в настройках та же, что в sw.js', async () => {
   const { readFile } = await import('node:fs/promises');
   assert.match(await readFile(new URL('../sw.js', import.meta.url), 'utf8'), new RegExp(`garderob-v${C.VERSION}'`));
+});
+test('навыпуск или заправить: запрос, сохранение и удаление вещи', async () => {
+  const { promptOf } = await import('../server/worker.js'), th = [{ type: 'sweater', img: 2 }, { type: 'jeans', img: 3 }];
+  assert.match(promptOf('look', th), /sweater from image 2 untucked, over the jeans from image 3/); assert.match(promptOf('look', th, true), /fully tucked into the high waistband of the jeans/);
+  assert.doesNotMatch(promptOf('look', [{ type: 'jeans', img: 2 }], true), /tuck/);
+  const s = C.blank(); s.items = [it('swea', 'sweater', 'gray'), it('pant', 'pants', 'gray')]; s.tuck = ['pant+swea', 'чужое', 7];
+  const r = C.sanitize(s);
+  assert.deepEqual(r.tuck, ['pant+swea']); assert.deepEqual(C.without(r, ['swea']).tuck, []);
 });

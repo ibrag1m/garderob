@@ -1,15 +1,16 @@
 // Одна кнопка: фото вещей -> посредник -> готовая картинка. Сервер ничего не хранит.
 import { slot } from './core.js';
-import { decode, draw, jpeg, prepare, plate, isDoll } from './image.js';
+import { decode, draw, jpeg, prepare, plate, isDoll, hideHem } from './image.js';
 
 const HOME = 'https://garderob.moy-garderob.workers.dev/';
 const URL_ = location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8799/' : HOME;
+const SEEDS = [26, 21, 25]; // с этих чисел модель ровно выполняет «навыпуск» и «заправить», проверено; дальше случайные
 export class Stop extends Error {} // дальше пробовать бесполезно: лимит или нет связи
 
-async function ask(mode, things, pics) {
+async function ask(mode, things, pics, { tuck = false, seed = crypto.getRandomValues(new Uint32Array(1))[0] % 1e9 } = {}) {
   const f = new FormData();
-  f.append('mode', mode); f.append('things', JSON.stringify(things));
-  f.append('seed', crypto.getRandomValues(new Uint32Array(1))[0] % 1e9);
+  f.append('mode', mode); if (tuck) f.append('tuck', '1'); f.append('things', JSON.stringify(things));
+  f.append('seed', seed);
   for (const p of pics) f.append('pic', p, 'p.jpg');
   let r;
   try { r = await fetch(URL_, { method: 'POST', body: f, signal: AbortSignal.timeout(90000) }); }
@@ -24,7 +25,7 @@ async function ask(mode, things, pics) {
 async function tries(fn) {
   let last;
   for (let n = 0; n < 3; n++) {
-    try { const r = await fn(); if (r) return r; } catch (e) { if (e instanceof Stop) throw e; last = e; }
+    try { const r = await fn(n); if (r) return r; } catch (e) { if (e instanceof Stop) throw e; last = e; }
   }
   throw last ?? new Error('Не получилось сделать картинку.');
 }
@@ -35,11 +36,12 @@ export async function cleanItem(it, photo) {
   return tries(async () => { const r = await prepare(await ask('item', [{ type: it.type, ...(it.sure && { color: it.color }), img: 1 }], [p])); return r.cut && r; });
 }
 /** Вещи образа -> фото манекена. Больше четырёх картинок модель не берёт, поэтому мелкое кладём на один лист. */
-export async function dressDoll(items, blobs, studio) {
+export async function dressDoll(items, blobs, studio, { tuck = false, turn = 0 } = {}) {
+  if (tuck) blobs = await Promise.all(blobs.map((b, n) => (['top', 'mid'].includes(slot(items[n])) ? hideHem(b) : b)));
   const solo = items.length > 3 ? 2 : items.length, rest = blobs.slice(solo);
   const pics = [await small(studio), ...(await Promise.all(blobs.slice(0, solo).map(small))), ...(rest.length ? [await plate(rest)] : [])];
   const things = items.map((i, n) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: Math.min(n, solo) + 2 }));
-  return tries(async () => { const c = draw(await decode(await ask('look', things, pics)), 1400); return isDoll(c) && jpeg(c, 0.9); });
+  return tries(async (n) => { const c = draw(await decode(await ask('look', things, pics, { tuck, seed: SEEDS[turn + n] })), 1400); return isDoll(c) && jpeg(c, 0.9); });
 }
 /** Сверху вниз: первыми идут куртка и свитер, им нужны отдельные картинки. */
 export const inOrder = (items) => { const o = ['outer', 'mid', 'top', 'bottom', 'shoes', 'hat', 'scarf', 'bag', 'other']; return [...items].sort((a, b) => o.indexOf(slot(a)) - o.indexOf(slot(b))); };

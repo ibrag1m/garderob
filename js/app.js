@@ -105,17 +105,20 @@ function viewToday() {
 <div class="row between" style="margin-top:4px"><button class="link" data-act="like">${liked ? 'Убрать из сохранённых' : 'Сохранить образ'}</button>${done ? '' : '<button class="link" data-act="addTo">Добавить вещь</button>'}</div>`;
 }
 const body = '<i class="floor"></i><img class="man" src="./img/maneken.webp" alt="">';
-const lookKey = (ids) => `look:${C.key(ids)}`;
+const tucked = (ids) => !!state.tuck?.includes(C.key(ids)); // верх заправлен: у такого образа своё фото
+const lookKey = (ids, t = tucked(ids)) => `look:${C.key(ids)}${t ? '+tuck' : ''}`;
+const canTuck = (ids) => { const s = things(ids).map(C.slot); return (s.includes('top') || s.includes('mid')) && s.includes('bottom'); };
+const tuckPills = (ids) => (canTuck(ids) ? `<div class="row tuck" role="group" aria-label="Как носить верх">${[[0, 'Навыпуск'], [1, 'Заправить']].map(([v, l]) => `<button class="pill" aria-pressed="${tucked(ids) === !!v}" data-act="tuck" data-v="${v}">${l}</button>`).join('')}</div>` : '');
 function mannequin(ids) {
   const k = lookKey(ids), shot = shots.has(k);
   const arrows = worn() ? '' : C.ROWS.filter(([s]) => C.choices(state, ids, s).length > 1).map(([s, name, y]) => [-1, 1].map((d) => `<button class="arr" data-act="step" data-s="${s}" data-d="${d}" style="top:${y}%;${d < 0 ? 'left' : 'right'}:0" aria-label="${name}: ${d < 0 ? 'предыдущая' : 'следующая'}"><b>${d < 0 ? '‹' : '›'}</b><span>${name}</span></button>`).join('')).join('');
   if (shot && asPhoto) {
     document.body.dataset.tone = 'photo';
     if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
-    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="dressNow">Переделать фото</button></div>`;
+    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div>${tuckPills(ids)}<div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="dressNow">Переделать фото</button></div>`;
   }
   const all = things(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
-  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft"><button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
+  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft">${tuckPills(ids)}<button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
 }
 
 /* ---- одна кнопка: приложение само делает вещи ровными и одевает манекен ---- */
@@ -125,9 +128,11 @@ function showBusy() {
   open('busy', 'Одеваю манекен', `<p id="bt" role="status" style="margin-top:0">${esc(busy.text)}</p><progress id="bp" max="${busy.all}" value="${busy.done}" aria-label="Готово"></progress><p>Обычно меньше минуты. Не сворачивайте приложение.</p>`);
 }
 const tick = (text, add = 0) => { if (!busy) return; busy.done += add; busy.text = text; if (sheet?.kind === 'busy') showBusy(); };
+const turns = new Map(); // сколько раз образ уже делали: «Переделать» даёт другой снимок
 async function shootLook(ids, room) {
-  const its = inOrder(things(ids)), k = lookKey(ids);
-  const blob = await dressDoll(its, await Promise.all(its.map((i) => store.pic(i.id))), room);
+  const its = inOrder(things(ids)), k = lookKey(ids), n = turns.get(k) ?? +shots.has(k);
+  turns.set(k, n + 1);
+  const blob = await dressDoll(its, await Promise.all(its.map((i) => store.pic(i.id))), room, { tuck: k.endsWith('+tuck'), turn: n });
   if (!ids.every(byId)) return; // вещь успели удалить
   await commit({ [k]: blob }); shots.add(k);
 }
@@ -173,7 +178,7 @@ async function auto(opt = {}) {
 }
 /** Соседние по стрелкам образы готовим тихо, пока человек смотрит на первый. */
 async function nearby() {
-  try { const room = await studio(); for (const ids of C.toShoot(state, currentLook(), shots, [], 2)) { await shootLook(ids, room); if (!dlg.open && tab === 'today') render(); } } catch {}
+  try { const room = await studio(); for (const ids of C.toShoot(state, currentLook(), shots, [], 2)) { if (shots.has(lookKey(ids))) continue; await shootLook(ids, room); if (!dlg.open && tab === 'today') render(); } } catch {}
 }
 function failed(e, opt) {
   retry = opt;
@@ -553,6 +558,13 @@ const A = {
     await drop([sheet.id]); closeDlg();
   },
   auto() { auto(); }, again() { auto(retry); }, dressNow() { auto({ ids: [...currentLook()] }); },
+  async tuck(b) {
+    const ids = [...currentLook()], k = C.key(ids), on = b.dataset.v === '1', had = shots.has(lookKey(ids));
+    if (busy || on === tucked(ids)) return;
+    state.tuck = on ? [...(state.tuck ?? []), k] : state.tuck.filter((x) => x !== k);
+    await commit(); render();
+    if (had && !shots.has(lookKey(ids))) await auto({ ids }); // фото было, а такого варианта ещё нет: делаем сразу
+  },
   redo() { auto({ items: [curItem()], back: sheet.id }); },
   byHand() { if (rawItems().length) gemAll(); else looksGem(); dlg.scrollTop = 0; },
   shoot(b) { if (b.dataset.one) lookSheet(); else looksGem(); dlg.scrollTop = 0; },
