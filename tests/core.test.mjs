@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../js/core.js';
-import { strip, onWhite } from '../js/image.js';
+import { strip, onWhite, share } from '../js/image.js';
 
 const T = '2026-12-26';
 const it = (id, type, color, o = {}) => ({ id, name: C.TYPES[type][0], type, color, warm: C.TYPES[type][2], rain: false, wash: false, price: null, added: '2026-12-01', ...o });
@@ -136,4 +136,27 @@ test('второе фото той же вещи не попадает в обр
   const st = { ...C.blank(), items: [{ id: 'shoes001', type: 'sneakers' }, { id: 'shoes002', type: 'boots', same: true }] };
   assert.deepEqual(C.choices(st, ['shoes001'], 'shoes'), ['shoes001']);
   assert.equal(C.sanitize(st).items[1].same, true);
+});
+test('один заход: первый комплект с манекеном, лишние вещи следующим листом', () => {
+  const s = C.blank(), mk = (id, type, pretty = false) => ({ ...it(id, type, 'gray'), pretty, cut: pretty });
+  s.items = [mk('shoe', 'sneakers'), mk('pan1', 'pants'), mk('swea', 'sweater'), mk('jack', 'jacket'), mk('pan2', 'jeans')];
+  const b = C.batch(s, s.items);
+  assert.equal(b.look, true); assert.deepEqual(b.items.map((i) => i.id), ['jack', 'swea', 'pan1', 'shoe']);
+  const one = C.blank(); one.items = [mk('pan1', 'pants', true), mk('shoe', 'boots', true), mk('tee1', 'tee')];
+  const c = C.batch(one, [one.items[2]], true);
+  assert.equal(c.look, true); assert.deepEqual(c.items.map((i) => i.id), ['tee1', 'pan1', 'shoe']);
+  const many = C.blank(); many.items = ['aaa1', 'aaa2', 'aaa3'].map((x) => mk(x, 'tee'));
+  assert.equal(C.batch(many, many.items).look, false);
+});
+test('три сочетания без фото: без повторов и без уже снятых', () => {
+  const s = C.blank(); s.items = [it('jack', 'jacket', 'gray'), it('swea', 'sweater', 'gray'), it('pant', 'pants', 'gray')].map((i) => ({ ...i, cut: true }));
+  const r = C.toShoot(s, ['jack', 'swea', 'pant'], new Set([`look:${C.key(['jack', 'swea', 'pant'])}`]));
+  assert.deepEqual(r.map(C.key).sort(), [C.key(['jack', 'pant']), C.key(['swea', 'pant'])].sort());
+});
+test('разрезание листа: кусок целиком уходит в клетку, где его середина', () => {
+  const w = 20, h = 10, d = new Uint8ClampedArray(w * h * 4), on = (x, y) => { d[(y * w + x) * 4 + 3] = 255; };
+  for (let x = 2; x < 12; x++) on(x, 5); // заходит за середину листа, но начало слева
+  on(17, 2);
+  const o = share(d, w, h, [{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }]);
+  assert.equal(o[5 * w + 11], 1); assert.equal(o[2 * w + 17], 2); assert.equal(o[0], 0);
 });

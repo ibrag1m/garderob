@@ -1,5 +1,5 @@
 // Офлайн: файлы берутся из кэша. Поменяли файлы приложения - поднимите VERSION.
-const VERSION = 'garderob-v24';
+const VERSION = 'garderob-v25';
 const SHELL = ['./', './index.html', './app.css', './manifest.webmanifest', './js/app.js', './js/core.js', './js/image.js', './img/maneken.webp', './img/studio.jpg', './js/store.js', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

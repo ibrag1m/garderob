@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import * as store from './store.js';
-import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf } from './image.js';
+import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf, allSheet, cutAll, looksSheet, cutLooks } from './image.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const page = $('#page'), dlg = $('#dlg');
@@ -111,10 +111,10 @@ function mannequin(ids) {
   if (shot && asPhoto) {
     document.body.dataset.tone = 'photo';
     if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
-    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="shoot">Переделать фото</button></div>`;
+    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div><div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="shoot" data-one="1">Переделать фото</button></div>`;
   }
   const all = things(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
-  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : '<div class="draft"><p><b>Это набросок:</b> вещи просто наложены на манекен. Чтобы они сидели по-настоящему, сделайте фото один раз, дальше оно будет появляться само.</p><button class="btn" style="width:100%" data-act="shoot">Сделать настоящее фото</button></div>'}${roughBox(rough)}`;
+  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft"><p><b>Это набросок:</b> вещи просто наложены на манекен. Чтобы они сидели по-настоящему, сделайте фото один раз, дальше оно будет появляться само.</p><button class="btn" style="width:100%" data-act="shoot">${C.toShoot(state, ids, shots, look?.all?.map((l) => l.ids)).length > 1 ? 'Сделать настоящие фото образов' : 'Сделать настоящее фото'}</button></div>`}${roughBox(rough)}`;
 }
 
 /* ---- Gemini: запрос, фото, результат ---- */
@@ -126,11 +126,60 @@ const canShare = () => { try { return !!navigator.canShare?.({ files: [new File(
 const link = '<a class="pill" href="https://gemini.google.com/app" target="_blank" rel="noopener">Открыть Gemini</a>';
 const steps = () => {
   const share = canShare(), { fix } = gem;
-  const copy = fix ? 'Скопируйте запрос на исправление' : gem.look ? 'Скопируйте запрос. Для образа он свой, не такой, как для вещей' : 'Скопируйте запрос. Он один для всех вещей';
+  const many = gem.all || gem.looks;
+  const copy = fix ? 'Скопируйте запрос на исправление' : many ? 'Скопируйте запрос' : gem.look ? 'Скопируйте запрос. Для образа он свой, не такой, как для вещей' : 'Скопируйте запрос. Он один для всех вещей';
   const send = fix ? 'Вставьте его в тот же чат Gemini. Фото добавлять заново не нужно' : share ? 'Отправьте эту картинку в Gemini и вставьте запрос. Если Gemini нет в списке, сохраните её в Фото и добавьте в Gemini сами' : 'Нажмите на картинку и держите, затем «Сохранить в Фото». Откройте Gemini, добавьте её и вставьте запрос';
   return `<ol class="steps"><li><p>${copy}</p><button class="btn" data-act="gCopy" disabled>Скопировать запрос</button></li><li><p>${send}</p>${fix ? '' : '<img class="send" id="gimg" alt="Эту картинку нужно отправить в Gemini" hidden>'}<div class="row wrap">${share && !fix ? '<button class="pill" data-act="gShare" disabled>Отправить картинку</button>' : ''}${link}</div></li><li><p>Сохраните ответ Gemini в Фото, вернитесь сюда и выберите его</p><div class="row wrap"><button class="pill" data-act="gPick">Выбрать готовую</button>${navigator.clipboard?.read ? '<button class="pill" data-act="gPaste">Вставить скопированную</button>' : ''}</div></li></ol>
 <div class="row between"><button class="link" data-act="gFix">${fix ? 'Начать заново с моего фото' : 'Вышло непохоже?'}</button>${gem.id && !gem.solo ? '<button class="link" data-act="gSkip">Пропустить вещь</button>' : ''}</div>`;
 };
+const studio = async () => (await fetch('./img/studio.jpg')).blob();
+const original = async (i) => (i.pretty ? null : await store.pic(`${i.id}:o`)) ?? (await store.pic(i.id));
+/** Все новые вещи и манекен за один заход. */
+function gemAll(opt = {}) {
+  const raw = rawItems().filter((i) => !i.skip);
+  if (!raw.length) return gemDone();
+  const b = opt.batch ?? C.batch(state, raw, shots.size > 0), left = raw.filter((i) => !b.items.includes(i)).length;
+  if (b.items.length === 1) return gemItem(b.items[0].id);
+  const me = (gem = { all: b, fix: !!opt.fix });
+  open('gem', b.look ? 'Вещи и манекен сразу' : 'Все вещи сразу', `<p style="margin-top:0">Один раз сходите в Gemini. ${b.look ? 'Он вернёт одну картинку: одетый манекен и каждую вещь отдельно.' : 'Он вернёт одну картинку со всеми вещами.'} Дальше приложение разложит всё само.${left ? ` Ещё ${left} ${C.plural(left, 'вещь', 'вещи', 'вещей')} сделаем следующим заходом.` : ''} Фото уйдут в ваш аккаунт Gemini.</p>${steps()}`, { id: 'all' });
+  setJob(null);
+  (async () => {
+    const pics = await Promise.all(b.items.map(original)), blob = await allSheet(pics, b.look ? await studio() : null);
+    if (gem !== me) return;
+    setJob({ prompt: C.ASK[me.fix ? 'fix' : b.look ? 'all' : 'items'], file: new File([blob], 'veshchi.jpg', { type: 'image/jpeg' }), async done(f) {
+      const r = await cutAll(f, b.items.length, b.look);
+      if (gem === me) allCheck(b, r);
+    } });
+  })().catch((e) => toast(e.message));
+}
+function allCheck(b, r) {
+  $('#toast').hidePopover();
+  const at = b.items.map((i, n) => ({ i, ...r.items[n], url: URL.createObjectURL(r.items[n].blob), ok: true })).filter((x) => !x.i.pretty);
+  ready = { b, at, look: r.look, url: r.look && URL.createObjectURL(r.look) };
+  open('check', 'Похоже на ваши вещи?', `${r.look ? `<img class="edit" style="height:300px" src="${ready.url}" alt="Образ на манекене">` : ''}<p>Слева ваше фото, справа готовая картинка. Если вещь не похожа, снимите с неё отметку: остальные сохранятся, а её сделаем заново.</p>${at.map((x, n) => `<div><div class="pair small"><img data-pic="${x.i.id}:o" alt="Ваше фото"><img src="${x.url}" alt="Готовая картинка"></div><button class="pill" style="width:100%;margin-top:8px" data-act="gKeep" data-n="${n}" aria-pressed="true">${esc(x.i.name)}: похоже ✓</button></div>`).join('')}<button class="btn" style="width:100%" data-act="gAllYes">Сохранить</button><button class="pill big" style="width:100%" data-act="gAllNo">Всё непохоже, исправить</button>`, { id: 'all' });
+}
+/** Настоящие фото сразу для трёх сочетаний. */
+function looksGem(opt = {}) {
+  const sets = opt.sets ?? C.toShoot(state, currentLook(), shots, look?.all?.map((l) => l.ids));
+  if (sets.length < 2) return lookSheet(opt);
+  if (sets.length < 3) sets.push([...sets[0]]); // лист всегда на три места, повтор потом отбрасываем
+  const n = new Set(sets.map(C.key)).size;
+  const me = (gem = { looks: sets, fix: !!opt.fix });
+  open('gem', `${n === 3 ? 'Три' : 'Два'} образа сразу`, `<p style="margin-top:0">Gemini наденет вещи на манекен сразу для ${n === 3 ? 'трёх' : 'двух'} сочетаний. Потом стрелки будут показывать эти фото.</p>${steps()}<button class="link" data-act="gOne">Сделать только этот образ</button>`, { id: 'looks' });
+  setJob(null);
+  (async () => {
+    const pics = await Promise.all(sets.map((ids) => Promise.all(things(ids).map((i) => store.pic(i.id)))));
+    const blob = await looksSheet(pics, await studio());
+    if (gem !== me) return;
+    setJob({ prompt: C.ASK[me.fix ? 'fix' : 'looks'], file: new File([blob], 'obrazy.jpg', { type: 'image/jpeg' }), async done(f) {
+      const r = await cutLooks(f, sets.length);
+      if (gem !== me) return;
+      $('#toast').hidePopover();
+      ready = { sets, r };
+      open('check', 'Всё надето верно?', `<p style="margin-top:0">Проверьте, что на каждом манекене именно те вещи, что подписаны.</p>${sets.slice(0, n).map((ids, n) => `<figure class="one"><img class="edit" style="height:330px" src="${URL.createObjectURL(r[n])}" alt="Образ ${n + 1}"><figcaption>${esc(things(ids).map((i) => i.name).join(', '))}</figcaption></figure>`).join('')}<button class="btn" style="width:100%" data-act="gLooksYes">Верно, сохранить</button><button class="pill big" style="width:100%" data-act="gLooksNo">Неверно, исправить</button>`, { id: 'looks' });
+    } });
+  })().catch((e) => toast(e.message));
+}
 /** Вещи по одной: своё фото -> картинка как в каталоге. */
 function gemItem(id = null, opt = {}) {
   const left = rawItems().filter((i) => !i.skip), i = (id && byId(id)) || left[0];
@@ -155,8 +204,8 @@ function gemCheck(i, p) {
 }
 function gemDone() {
   gem = null;
-  const ok = missing().length === 0;
-  open('done', 'Готово', `<h2>Вещи готовы</h2><p>${ok ? 'Теперь их можно надеть на манекен. Gemini сделает одно фото, где весь образ надет по-настоящему.' : `Чтобы собрать образ, добавьте ещё ${missing().join(' и ')}.`}</p><button class="btn" style="width:100%" data-act="${ok ? 'gLook' : 'add'}">${ok ? 'Сделать фото образа' : 'Добавить фото'}</button><button class="pill big" style="width:100%" data-act="close">Позже</button>`);
+  const ok = missing().length === 0, worn1 = ok && shots.size > 0;
+  open('done', 'Готово', `<h2>Вещи готовы</h2><p>${worn1 ? 'Образ уже на манекене, вещи меняются стрелками.' : ok ? 'Теперь их можно надеть на манекен. Gemini сделает одно фото, где весь образ надет по-настоящему.' : `Чтобы собрать образ, добавьте ещё ${missing().join(' и ')}.`}</p><button class="btn" style="width:100%" data-act="${worn1 ? 'gShow' : ok ? 'gLook' : 'add'}">${worn1 ? 'Показать на манекене' : ok ? 'Сделать фото образа' : 'Добавить фото'}</button><button class="pill big" style="width:100%" data-act="close">Позже</button>`);
 }
 function lookSheet(opt = {}) {
   const ids = [...currentLook()], k = lookKey(ids);
@@ -264,7 +313,7 @@ const banner = (act, title, text) => `<button class="banner" data-act="${act}"><
 function todoBanner() {
   const n = todoItems().length, r = rawItems().filter((i) => !i.skip).length;
   if (n) return banner('sort', `${n} ${C.plural(n, 'фото ждёт', 'фото ждут', 'фото ждут')} подписи`, `Отметьте, что на ${n > 1 ? 'них, и вещи попадут' : 'нём, и вещь попадёт'} в образы`);
-  return r ? banner('gStart', `${r} ${C.plural(r, 'вещь', 'вещи', 'вещей')} без картинки`, 'Gemini сделает их ровными, без фона') : '';
+  return r ? banner('gStart', `${r} ${C.plural(r, 'вещь', 'вещи', 'вещей')} без картинки`, r > 1 ? 'Один заход в Gemini, и все они на манекене' : 'Gemini сделает её ровной, без фона') : '';
 }
 
 let showOrig = false, erasing = null;
@@ -438,20 +487,37 @@ const A = {
     if (!arm(b, 'Точно удалить? Вернуть нельзя')) return;
     await drop([sheet.id]); closeDlg();
   },
-  shoot: () => lookSheet(),
-  gStart(b) { gemItem(b.dataset.id); dlg.scrollTop = 0; },
+  shoot(b) { if (b.dataset.one) lookSheet(); else looksGem(); dlg.scrollTop = 0; },
+  gOne() { lookSheet(); dlg.scrollTop = 0; },
+  gStart() { gemAll(); dlg.scrollTop = 0; },
+  gShow() { tab = 'today'; onMe = asPhoto = true; localStorage.onMe = '1'; closeDlg(); scrollTo(0, 0); },
+  gKeep(b) { const x = ready.at[+b.dataset.n]; x.ok = !x.ok; b.setAttribute('aria-pressed', x.ok); b.textContent = `${x.i.name}: ${x.ok ? 'похоже ✓' : 'сделать заново'}`; },
+  async gAllYes(b) {
+    b.disabled = true;
+    const pics = {}, { at } = ready, ids = ready.b.items.map((i) => i.id), k = lookKey(ids);
+    for (const x of at) if (x.ok) { Object.assign(x.i, { cut: true, pretty: true, skip: false }); pics[x.i.id] = x.blob; }
+    if (ready.look && at.every((x) => x.ok)) { pics[k] = ready.look; shots.add(k); currentLook(); if (!worn()) look.ids = ids; onMe = asPhoto = true; localStorage.onMe = '1'; }
+    await commit(pics); render(); gemAll(); dlg.scrollTop = 0; toast('Сохранено');
+  },
+  gAllNo() { gemAll({ batch: ready.b, fix: true }); dlg.scrollTop = 0; },
+  async gLooksYes(b) {
+    b.disabled = true;
+    const pics = {}; ready.sets.forEach((ids, n) => { const k = lookKey(ids); if (pics[k]) return; pics[k] = ready.r[n]; shots.add(k); });
+    await commit(pics); onMe = asPhoto = true; localStorage.onMe = '1'; closeDlg(); toast('Готово. Листайте стрелками.');
+  },
+  gLooksNo() { looksGem({ sets: ready.sets, fix: true }); dlg.scrollTop = 0; },
   gSolo() { gemItem(sheet.id, { solo: true }); dlg.scrollTop = 0; },
   gLook() { tab = 'today'; onMe = true; localStorage.onMe = '1'; if (!worn()) look = null; lookSheet(); dlg.scrollTop = 0; },
-  gFix() { const fix = !gem.fix; if (gem.look) lookSheet({ fix }); else gemItem(gem.id, { solo: gem.solo, fix }); dlg.scrollTop = 0; },
+  gFix() { const fix = !gem.fix; if (gem.all) gemAll({ batch: gem.all, fix }); else if (gem.looks) looksGem({ sets: gem.looks, fix }); else if (gem.look) lookSheet({ fix }); else gemItem(gem.id, { solo: gem.solo, fix }); dlg.scrollTop = 0; },
   gNo() { gemItem(ready.id, { solo: gem.solo, fix: true }); dlg.scrollTop = 0; },
   async gYes() {
     const { id, p } = ready, i = byId(id), solo = gem.solo;
     Object.assign(i, { cut: true, pretty: true, skip: false });
     await commit({ [id]: p.blob });
-    if (solo) openItem(id); else gemItem();
+    if (solo) openItem(id); else gemAll();
     dlg.scrollTop = 0; toast('Картинка сохранена');
   },
-  async gSkip() { byId(gem.id).skip = true; await commit(); gemItem(); dlg.scrollTop = 0; },
+  async gSkip() { byId(gem.id).skip = true; await commit(); gemAll(); dlg.scrollTop = 0; },
   asPhoto() { asPhoto = !asPhoto; render(); },
   step(b) { look.ids = C.step(state, currentLook(), b.dataset.s, +b.dataset.d); render(); },
   async gCopy(b) {

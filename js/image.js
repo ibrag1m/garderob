@@ -161,3 +161,94 @@ export async function sheetOf(blobs, studio) {
   }
   return toBlob(c, 'image/jpeg', 0.92);
 }
+
+/* ---- много вещей за один заход: раскладка на листе и разбор ответа по той же раскладке ---- */
+const W = 2048, H = 1152, MAN = 648;
+/** Клетки для n вещей, доли от ширины и высоты листа. man: слева место для манекена. */
+export function cells(n, man) {
+  const cols = man ? (n > 4 ? 3 : n > 1 ? 2 : 1) : n > 4 ? 3 : n > 3 ? 2 : n, rows = Math.ceil(n / cols), x0 = man ? MAN / W : 0;
+  return Array.from({ length: n }, (_, i) => ({ x: x0 + ((i % cols) * (1 - x0)) / cols, y: Math.floor(i / cols) / rows, w: (1 - x0) / cols, h: 1 / rows }));
+}
+function paper(w, h) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = w; c.height = h; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high';
+  return [c, x];
+}
+async function fit(x, blob, l, t, w, h) {
+  const im = await decode(blob), k = Math.min(w / im.naturalWidth, h / im.naturalHeight), a = im.naturalWidth * k, b = im.naturalHeight * k;
+  x.drawImage(im, l + (w - a) / 2, t + (h - b) / 2, a, b);
+}
+export async function allSheet(blobs, studio) {
+  const [c, x] = paper(W, H);
+  if (studio) x.drawImage(await decode(studio), 0, 0, MAN, H);
+  for (const [i, b] of cells(blobs.length, !!studio).entries()) await fit(x, blobs[i], b.x * W + 12, b.y * H + 12, b.w * W - 24, b.h * H - 24);
+  return toBlob(c, 'image/jpeg', 0.92);
+}
+/** Три манекена в ряд, под каждым его вещи. */
+export async function looksSheet(sets, studio) {
+  const man = await decode(studio), low = 640, [c, x] = paper(MAN * sets.length, H + low);
+  for (const [n, blobs] of sets.entries()) {
+    x.drawImage(man, n * MAN + 4, 0, MAN - 8, H);
+    const cols = blobs.length > 4 ? 3 : blobs.length > 1 ? 2 : 1, rows = Math.ceil(blobs.length / cols), w = (MAN - 40) / cols, h = (low - 20) / rows;
+    for (const [i, b] of blobs.entries()) await fit(x, b, n * MAN + 20 + (i % cols) * w + 6, H + 10 + Math.floor(i / cols) * h + 6, w - 12, h - 12);
+  }
+  return toBlob(c, 'image/jpeg', 0.92);
+}
+const wide = (img) => Math.abs(img.naturalWidth / img.naturalHeight / (W / H) - 1) < 0.08;
+const WRONG = 'Это не та картинка: нужна широкая, со всеми вещами сразу. Выберите ответ Gemini целиком.';
+function part(img, l, t, w, h, max) {
+  const k = Math.min(1, max / Math.max(w, h)), [c, x] = paper(Math.round(w * k), Math.round(h * k));
+  x.drawImage(img, l, t, w, h, 0, 0, c.width, c.height);
+  return c;
+}
+/** Разрезает ответ Gemini. Вещь достаётся той клетке, где её середина, поэтому лёгкий сдвиг не мешает. */
+export async function cutAll(file, n, man) {
+  const img = await decode(file), iw = img.naturalWidth, ih = img.naturalHeight;
+  if (!wide(img)) throw new Error(WRONG);
+  const x0 = man ? Math.round((iw * MAN) / W) : 0, pad = man ? Math.round(iw * 0.006) : 0;
+  const c = part(img, x0 + pad, 0, iw - x0 - pad, ih, 1800), g = c.getContext('2d');
+  g.strokeStyle = '#fff'; g.lineWidth = 8; g.strokeRect(0, 0, c.width, c.height); // тонкая кромка по краю не должна мешать
+  const im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+  if (!onWhite(d, c.width, c.height) || !strip(d, c.width, c.height)) throw new Error('Фон за вещами не чисто белый. Напишите в Gemini: «сделай фон за вещами чисто белым» и выберите новую картинку.');
+  const own = share(d, c.width, c.height, cells(n, man).map((b) => {
+    const k = c.width / (iw - x0 - pad);
+    return { x: (b.x * iw - x0 - pad) * k, y: b.y * c.height, w: b.w * iw * k, h: b.h * c.height };
+  }));
+  const items = [];
+  for (let i = 0; i < n; i++) {
+    const [o, x] = paper(c.width, c.height), one = new ImageData(new Uint8ClampedArray(d), c.width, c.height);
+    let sum = 0;
+    for (let p = 0; p < own.length; p++) if (own[p] !== i + 1) one.data[p * 4 + 3] = 0; else sum++;
+    if (sum < c.width * c.height * 0.002) throw new Error('Не все вещи попали на картинку. Попросите Gemini сделать заново.');
+    x.clearRect(0, 0, o.width, o.height); x.putImageData(one, 0, 0);
+    const t = draw(trim(o), 640);
+    items.push({ blob: await toBlob(t, 'image/png'), color: mainColor(t, true) });
+  }
+  return { items, look: man ? await jpeg(part(img, 0, 0, x0 - Math.round(iw * 0.002), ih, 1400), 0.9) : null };
+}
+/** Чистая функция: номер клетки для каждой точки, 0 для фона. Связный кусок целиком идёт в одну клетку. */
+export function share(d, w, h, boxes) {
+  const own = new Uint8Array(w * h), seen = new Uint8Array(w * h);
+  for (let s = 0; s < own.length; s++) {
+    if (seen[s] || d[s * 4 + 3] < 20) continue;
+    const st = [s], all = [];
+    let sx = 0, sy = 0;
+    seen[s] = 1;
+    while (st.length) {
+      const p = st.pop(), x = p % w;
+      all.push(p); sx += x; sy += (p - x) / w;
+      for (const q of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < own.length && !seen[q] && d[q * 4 + 3] >= 20) { seen[q] = 1; st.push(q); }
+    }
+    const mx = sx / all.length, my = sy / all.length;
+    const at = boxes.findIndex((b) => mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) + 1;
+    for (const p of all) own[p] = at;
+  }
+  return own;
+}
+export async function cutLooks(file, n) {
+  const img = await decode(file), iw = img.naturalWidth, ih = img.naturalHeight, w = iw / n;
+  if (!wide(img)) throw new Error(WRONG);
+  const out = [], tall = Math.min(w * 0.985, (ih * 745) / 1324);
+  for (let i = 0; i < n; i++) out.push(await jpeg(part(img, i * w + (w - tall) / 2, 0, tall, ih, 1400), 0.9));
+  return out;
+}
