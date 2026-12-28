@@ -105,3 +105,4 @@ body[data-tone=show] #page { padding-top: 0; padding-bottom: 0; }
 .chips { justify-content: center; gap: 6px; flex-wrap: wrap; } .chips .pill { border: 0; background: #2a3439; } .chips .pill[aria-pressed=true] { background: var(--ink); }
 /* раскладка: тёмные вещи на тёмном не видны, кладём на светлое */
 body[data-tone=plain] .stage { background: var(--tile); border-radius: 28px; }
+.show .stage { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

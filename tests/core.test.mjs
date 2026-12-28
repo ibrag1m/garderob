@@ -177,6 +177,14 @@ test('посредник: запрос собирается только из и
   assert.equal((await ask('https://evil.example', 'x')).status, 403);
   assert.equal((await ask('https://ibrag1m.github.io', 'x')).status, 400);
 });
+test('поворот: фото сзади попадает в запрос, чужие слова нет', async () => {
+  const { promptOf } = await import('../server/worker.js'), th = [{ type: 'jacket', color: 'black', img: 2 }, { type: 'jeans', img: 1 }];
+  const p = promptOf('turn', th, false, 'b');
+  assert.match(p, /from directly behind/); assert.match(p, /Image 2 is a photo of the back of the black jacket/); assert.doesNotMatch(p, /Image 1 is a photo/);
+  assert.match(promptOf('turn', [{ type: 'jeans', img: 1 }], true, 'l'), /left edge.*tucked/);
+  for (const v of ['', 'x', 'constructor', null]) assert.equal(promptOf('turn', th, false, v), null);
+  assert.equal(C.sanitize({ items: [{ id: 'aaaaaaaa', type: 'tee', back: 1 }] }).items[0].back, true);
+});
 test('версия в настройках та же, что в sw.js', async () => {
   const { readFile } = await import('node:fs/promises');
   assert.match(await readFile(new URL('../sw.js', import.meta.url), 'utf8'), new RegExp(`garderob-v${C.VERSION}'`));

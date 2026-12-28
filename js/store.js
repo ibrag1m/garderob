@@ -24,6 +24,8 @@ export const saveWith = (state, pics) => tx(['kv', 'img'], 'readwrite', (t) => {
   return t.objectStore('kv').put(state, 'state');
 });
 export const pic = (k) => tx('img', 'readonly', (t) => t.objectStore('img').get(k));
+/** Сколько места занимают все фото, в байтах. */
+export async function size() { const l = await tx('img', 'readonly', (t) => t.objectStore('img').getAll()); return l.reduce((n, b) => n + (b?.size ?? 0), 0); }
 export const picKeys = () => tx('img', 'readonly', (t) => t.objectStore('img').getAllKeys());
 
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
@@ -31,6 +33,7 @@ export async function makeBackup(state) {
   const parts = [`{"app":"garderob","state":${JSON.stringify({ ...state, weather: null })},"pics":{`];
   let first = true;
   for (const k of await picKeys()) {
+    if (k.startsWith('side:')) continue; // стороны легко снять заново, копию не раздуваем
     const b = await pic(k);
     if (!b) continue;
     parts.push(`${first ? '' : ','}${JSON.stringify(k)}:"${await b64(b)}"`);

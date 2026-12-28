@@ -2,7 +2,7 @@ import * as C from './core.js';
 import * as store from './store.js';
 import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf, allSheet, cutAll, looksSheet, cutLooks } from './image.js';
 import * as Rack from './rack.js';
-import { cleanItem, dressDoll, inOrder, Stop } from './api.js';
+import { cleanItem, dressDoll, turnDoll, inOrder, Stop } from './api.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const page = $('#page'), dlg = $('#dlg');
@@ -20,6 +20,8 @@ let state, tab = 'today', onMe = false, asPhoto = true, look = null, lookNo = 0,
 const byId = (id) => state.items.find((i) => i.id === id);
 const things = (ids) => C.sortLook(ids.map(byId).filter(Boolean));
 
+const sides = new Set(); // стороны образов: ключ side:<l|b|r>:<образ>
+const sideKey = (k, v) => (v ? `side:${v}:${k.slice(5)}` : k);
 const shots = new Set(); // для каких образов уже есть реалистичное фото
 
 /* ---- картинки ---- */
@@ -34,6 +36,10 @@ function hydrate(root) { for (const el of root.querySelectorAll('img[data-pic]')
 
 /* ---- сохранение ---- */
 async function commit(pics = null) {
+  for (const p of Object.keys(pics ?? {})) { // фото образа сменилось или удалено: его стороны больше не подходят. Новое фото вещи сзади: переснимем спины
+    const id = p.endsWith(':b') && p.slice(0, -2), old = p.startsWith('look:') ? ['l', 'b', 'r'].map((v) => sideKey(p, v)) : id ? [...sides].filter((s) => s.startsWith('side:b:') && s.slice(7).split('+').includes(id)) : [];
+    for (const s of old) if (sides.delete(s)) pics[s] = null;
+  }
   try {
     pics ? await store.saveWith(state, pics) : await store.save(state);
     if (pics) forget(Object.keys(pics));
@@ -123,13 +129,78 @@ function show(ids, temp) {
   const arrows = done ? '' : C.ROWS.filter(([s]) => C.choices(state, ids, s).length > 1).map(([s, name, y]) => [-1, 1].map((d) => `<button class="arr" data-act="step" data-s="${s}" data-d="${d}" style="top:${y}%;${d < 0 ? 'left' : 'right'}:16px" aria-label="${name}: ${d < 0 ? 'предыдущая' : 'следующая'}">${chev(d)}</button>`).join('')).join('');
   const zones = done ? '' : [['up', 'Верх', 13, 33], ['bottom', 'Низ', 46, 40], ['shoes', 'Обувь', 87, 11]].map(([s, name, y, h]) => `<button class="zone" data-act="toRack" data-s="${s}" style="top:${y}%;height:${h}%" aria-label="${name}: выбрать в шкафу"></button>`).join('');
   if (shot && shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
-  const doll = shot ? `<img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(all.map((i) => i.name).join(', '))}">`
+  const doll = shot ? `<img class="shot" decoding="sync" draggable="false" data-pic="${esc(sideKey(k, faceOf(k)))}" alt="Образ на манекене: ${esc(all.map((i) => i.name).join(', '))}">`
     : `<div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<span data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}${tuck ? C.tuckCss(C.slot(i), y, h) : ''}">${img(i)}</span>`).join('')}</div>`;
-  const text = wait ? 'Примеряю…' : note || (done ? 'Сегодня надето' : !shot && asPhoto && allCut(ids) && stopDay === utc() ? LIMIT : '');
+  const text = spinning === k ? 'Снимаю со всех сторон…' : wait ? 'Примеряю…' : note || (shot && !localStorage.turned ? 'Проведите пальцем, чтобы повернуть' : done ? 'Сегодня надето' : !shot && asPhoto && allCut(ids) && stopDay === utc() ? LIMIT : '');
   return `<section class="show"><div class="top">${temp}<button class="more" data-act="menu" aria-label="Ещё">•••</button></div>
 <div class="stage doll${wait ? ' wait' : ''}">${doll}${zones}${arrows}</div>
 <div class="ctl"><p class="st" role="status">${esc(text)}</p>${todoBanner() || (done ? '' : tuckPills(ids))}${done ? '<button class="pill big" data-act="unwear">Отменить и выбрать другое</button>' : '<button class="btn" data-act="wear">Надеваю</button>'}</div></section>`;
 }
+/* Поворот: ведём пальцем по манекену, меняются готовые фото с четырёх сторон. Снимаются один раз, при первом повороте образа. */
+const VIEWS = ['', 'l', 'b', 'r'], KEEP = 40; // стороны храним для сорока последних образов, чтобы не занимать память
+let face = 0, faceKey = '', spinning = null, grab = null, spun = false;
+const faceOf = (k) => { if (faceKey !== k) { faceKey = k; face = 0; } return sides.has(sideKey(k, VIEWS[face])) ? VIEWS[face] : ''; };
+const missingSides = (k) => VIEWS.slice(1).filter((v) => !sides.has(sideKey(k, v)));
+async function turnTo(k, n, dir) {
+  n = ((n % 4) + 4) % 4;
+  for (let i = 0; i < 3 && n && !sides.has(sideKey(k, VIEWS[n])); i++) n = (n + dir + 4) % 4; // этой стороны нет, берём следующую
+  if (n === face) return;
+  face = n;
+  const key = sideKey(k, VIEWS[n]), u = await urlOf(key), el = $('.show .shot');
+  if (!el || !u || faceKey !== k || face !== n) return;
+  el.dataset.pic = key; el.src = u;
+  if (!calm()) el.animate([{ transform: `perspective(900px) rotateY(${dir * 24}deg)` }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
+}
+/** Снимает недостающие стороны, все сразу. Что готово, сохраняется. */
+async function shootSides(ids, dir) {
+  const k = lookKey(ids), todo = missingSides(k);
+  if (spinning || !todo.length) return;
+  if (stopDay === utc()) { note = LIMIT; return render(); }
+  spinning = k; note = ''; const st = $('.st'); if (st) st.textContent = 'Снимаю со всех сторон…'; // без перерисовки: палец ещё на манекене
+  const its = inOrder(things(ids)), seen = [its.find((i) => C.slot(i) === 'outer') ?? its.find((i) => C.slot(i) === 'mid') ?? its.find((i) => C.slot(i) === 'top'), ...['bottom', 'shoes'].map((s) => its.find((i) => C.slot(i) === s))].filter((i) => i?.back);
+  let err = null;
+  try {
+    const front = await store.pic(k), backs = (await Promise.all(seen.map(async (item) => ({ item, blob: await store.pic(`${item.id}:b`) })))).filter((b) => b.blob);
+    await Promise.all(todo.map(async (v) => {
+      try {
+        const b = await turnDoll(v, its, front, v === 'b' ? backs : [], k.endsWith('+tuck'));
+        if (!shots.has(k)) return; // образ за это время удалили
+        await commit({ [sideKey(k, v)]: b }); sides.add(sideKey(k, v)); await urlOf(sideKey(k, v));
+      } catch (e) { err = e; }
+    }));
+  } catch (e) { err = e; }
+  spinning = null;
+  if (err?.limit) localStorage.stopDay = stopDay = utc();
+  if (missingSides(k).length < 3) { localStorage.turned = '1'; await keepSides(k); }
+  if (tab !== 'today' || !onMe || dlg.open || lookKey(currentLook()) !== k) return;
+  note = err ? (err.limit ? LIMIT : missingSides(k).length < 3 ? 'Снялось не всё, поверните ещё раз' : 'Повернуть не получилось, попробуйте ещё раз') : '';
+  grab = null; render();
+  if (missingSides(k).length < 3) turnTo(k, face + dir, dir);
+}
+async function keepSides(k) {
+  let l = []; try { l = JSON.parse(localStorage.spun ?? '[]'); } catch {}
+  l = [k, ...l.filter((x) => x !== k)].slice(0, KEEP); localStorage.spun = JSON.stringify(l);
+  const live = new Set(l.map((x) => x.slice(5))), old = [...sides].filter((s) => !live.has(s.slice(7)));
+  if (!old.length) return;
+  for (const s of old) sides.delete(s);
+  await commit(Object.fromEntries(old.map((s) => [s, null])));
+}
+page.addEventListener('pointerdown', (e) => { spun = false; grab = e.isPrimary && e.target.closest('.show .stage') && !e.target.closest('.arr') && $('.show .shot') ? { x: e.clientX, y: e.clientY, face, on: false } : null; });
+addEventListener('pointermove', (e) => {
+  if (!grab || !e.isPrimary) return;
+  const dx = e.clientX - grab.x;
+  if (!grab.on && (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(e.clientY - grab.y))) return;
+  const ids = currentLook(), k = lookKey(ids), dir = dx < 0 ? 1 : -1;
+  if (!grab.on) { grab.on = spun = true; note = ''; if (missingSides(k).length) { clearTimeout(dressT); shootSides([...ids], dir); } }
+  const el = $('.show .shot');
+  if (missingSides(k).length === 3) { if (el && !calm()) el.style.transform = `perspective(900px) rotateY(${Math.max(-16, Math.min(16, dx / 7))}deg)`; return; } // сторон ещё нет: манекен чуть поддаётся пальцу
+  const n = grab.face + Math.round(-dx / 75);
+  if (n !== grab.n) { const d = n > (grab.n ?? grab.face) ? 1 : -1; grab.n = n; turnTo(k, n, d); }
+});
+const letGo = () => { if (!grab) return; grab = null; const el = $('.show .shot'); if (el) el.style.transform = ''; };
+addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
+page.addEventListener('click', (e) => { if (spun && e.target.closest('.show .stage')) { spun = false; e.stopPropagation(); } }, true); // это был поворот, а не касание вещи
+
 /** Фото образа делается само, когда человек перестал листать. */
 function dressSoon(ms = 1500) {
   clearTimeout(dressT);
@@ -174,7 +245,7 @@ async function fly(id, from, src) {
 function menuSheet() {
   const ids = currentLook(), k = lookKey(ids), w = weather(), why = worn() ? null : C.reason(state, ids, w, today()), liked = state.looks.some((l) => C.key(l.ids) === C.key(ids));
   const L = [!worn() && ['next', 'Другой образ'], ['like', liked ? 'Убрать из сохранённых' : 'Сохранить образ'], !worn() && ['addTo', 'Добавить вещь'],
-    allCut(ids) && ['dressNow', shots.has(k) ? 'Переделать фото' : 'Сделать фото сейчас'], shots.has(k) && ['asPhoto', asPhoto ? 'Показать вещи отдельно' : 'Показать фото'], ['flat', 'Разложить вещи'], ['settings', 'Настройки']].filter(Boolean);
+    shots.has(k) && asPhoto && ['spin', 'Повернуть манекен'], allCut(ids) && ['dressNow', shots.has(k) ? 'Переделать фото' : 'Сделать фото сейчас'], shots.has(k) && ['asPhoto', asPhoto ? 'Показать вещи отдельно' : 'Показать фото'], ['flat', 'Разложить вещи'], ['settings', 'Настройки']].filter(Boolean);
   open('menu', 'Образ', `${why?.length ? `<p style="margin-top:0">${esc(why.join('. '))}</p>` : ''}<div class="list">${L.map(([a, l]) => `<button data-act="m" data-v="${a}">${l}</button>`).join('')}</div>`);
 }
 
@@ -485,6 +556,7 @@ ${i.pretty || i.same ? '' : '<button class="btn" style="width:100%" data-act="re
 <button class="pill big" style="width:100%" data-act="wash">${i.wash ? 'Вернуть из стирки' : 'Отложить в стирку'}</button>
 <div>${fold('kind', 'Исправить тип и цвет', `${typeChips(i.type, 'setType')}<h3>Цвет</h3>${colorChips(i.color, 'setColor')}`)}
 ${fold('more', `Название, цена${warm || wet ? ', погода' : ''}`, `<label class="f">Название<input type="text" data-set="name" maxlength="60" value="${esc(i.name)}"></label><label class="f">Цена, ${state.settings.cur}<input type="number" inputmode="decimal" min="0" data-set="price" value="${i.price ?? ''}" placeholder="Можно не указывать"></label>${warm ? `<h3>Насколько тёплая</h3><div class="row wrap">${['Лёгкая', 'Чуть греет', 'Тёплая', 'Очень тёплая'].map((l, n) => `<button class="pill" aria-pressed="${i.warm === n}" data-act="setWarm" data-v="${n}">${l}</button>`).join('')}</div>` : ''}${wet ? `<button class="check plain" data-act="rain" aria-pressed="${i.rain}"><i>${i.rain ? '✓' : ''}</i>Не промокает в дождь</button>` : ''}`)}
+${['outer', 'mid', 'top', 'bottom', 'shoes'].includes(C.slot(i)) ? fold('back', i.back ? 'Фото сзади добавлено' : 'Добавить фото сзади', `<p>Нужно, если сзади есть рисунок, надпись или карман. Когда вы повернёте манекен, спина будет настоящей, а не придуманной.</p>${i.back ? `<img class="edit" data-pic="${id}:b" alt="${esc(i.name)} сзади">` : ''}<div class="row wrap"><button class="pill" data-act="backPhoto">${i.back ? 'Заменить' : 'Выбрать фото'}</button>${i.back ? '<button class="link" data-act="backDrop">Убрать</button>' : ''}</div>`) : ''}
 ${fold('pic', 'Картинка', `<div class="row wrap"><button class="pill" aria-pressed="${showOrig}" data-act="orig">Показать моё фото</button>${i.cut && !showOrig ? `<button class="pill" aria-pressed="${!!erasing}" data-act="erase">Стереть остаток фона</button>` : ''}${i.pretty ? '<button class="pill" data-act="redo">Сделать заново</button>' : ''}<button class="pill" data-act="gSolo">Сделать через Gemini</button></div>${erasing ? '<p>Коснитесь на картинке места, где остался фон. <button class="link" data-act="eraseUndo">Вернуть как было</button></p>' : ''}`)}</div>
 <div class="row between"><button class="link" data-act="del">Удалить вещь</button><button class="btn" data-act="close">Готово</button></div>`, { id });
 }
@@ -593,7 +665,8 @@ function settings() {
   open('settings', 'Настройки', `<h3>Город для погоды</h3><button class="pill" data-act="city">${s.city ? esc(s.city.name) : 'Выбрать город'}</button>
 <h3>Валюта</h3><div class="row">${['₺', '₽', '$'].map((c) => `<button class="pill" aria-pressed="${s.cur === c}" data-act="cur" data-v="${c}">${c}</button>`).join('')}</div>
 <h3>Копия</h3><p>${old ? '<b>Пора сохранить копию.</b> ' : ''}Гардероб хранится только на этом телефоне. Чтобы одеть манекен, фото вещей уходят в сервис Cloudflare, по его правилам там они не хранятся. ${s.lastBackup ? `Последняя копия: ${human(s.lastBackup)}.` : 'Копии пока нет.'}</p>
-<div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div><p style="font-size:15px">Версия ${C.VERSION}</p>`);
+<div class="row wrap"><button class="pill" data-act="backup">Подготовить копию</button><button class="pill" data-act="restore">Восстановить из копии</button></div><h3>Память</h3><p id="mem">Фото лежат внутри приложения и не попадают в галерею.</p><p style="font-size:15px">Версия ${C.VERSION}</p>`);
+  store.size().then((n) => { const m = $('#mem'); if (m) m.textContent += ` Сейчас они занимают ${n < 1e5 ? 'меньше 0,1' : (n / 1e6).toFixed(1).replace('.', ',')} МБ.`; }).catch(() => {});
 }
 
 /* ---- нажатия ---- */
@@ -644,6 +717,12 @@ const A = {
   item(b) { openItem(b.dataset.id); dlg.scrollTop = 0; },
   setType: (b) => setItem({ type: b.dataset.v, warm: C.TYPES[b.dataset.v][2] }), setColor: (b) => setItem({ color: b.dataset.v, sure: true }), setWarm: (b) => setItem({ warm: +b.dataset.v }),
   rain: () => setItem({ rain: !curItem().rain }), wash: () => setItem({ wash: !curItem().wash }),
+  backPhoto() {
+    const id = sheet.id;
+    onFile = async (f) => { const i = byId(id), b = await jpeg(draw(await decode(f), 900), 0.88); if (!i) return; i.back = true; await commit({ [`${id}:b`]: b }); opened.add('back'); openItem(id); toast('Фото сзади добавлено'); };
+    $('#pick').click();
+  },
+  async backDrop() { const i = curItem(); i.back = false; await commit({ [`${i.id}:b`]: null }); openItem(i.id); },
   orig() { showOrig = !showOrig; erasing = null; openItem(sheet.id); },
   async erase() { erasing = erasing ? null : { before: await store.pic(sheet.id) }; openItem(sheet.id); },
   async eraseUndo() { await commit({ [sheet.id]: erasing.before }); openItem(sheet.id); },
@@ -652,6 +731,7 @@ const A = {
     await drop([sheet.id]); closeDlg();
   },
   auto() { auto(); }, again() { auto(retry); }, dressNow() { failedLook = null; if (stopDay === utc()) return toast(LIMIT); return dress([...currentLook()]); },
+  spin() { const ids = [...currentLook()], k = lookKey(ids); missingSides(k).length ? shootSides(ids, 1) : turnTo(k, face + 1, 1); },
   menu: menuSheet,
   m(b) { const v = b.dataset.v; if (['addTo', 'settings'].includes(v)) return A[v](b); closeDlg(); return A[v](b); },
   flat() { onMe = false; localStorage.onMe = '0'; render(); },
@@ -747,7 +827,7 @@ const A = {
 };
 /** Удаляет вещи вместе с их картинками и снимками образов. */
 async function drop(ids) {
-  const pics = Object.fromEntries(ids.flatMap((id) => [[id, null], [`${id}:o`, null]]));
+  const pics = Object.fromEntries(ids.flatMap((id) => [[id, null], [`${id}:o`, null], [`${id}:b`, null]]));
   for (const k of shots) if (ids.some((id) => k.slice(5).split('+').includes(id))) { pics[k] = null; shots.delete(k); }
   C.without(state, ids); look = null;
   await commit(pics);
@@ -799,7 +879,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 (async () => {
   try { state = (await store.load()) ?? C.blank(); } catch { page.innerHTML = '<h1>Не получилось открыть гардероб</h1><p style="margin-top:12px">Закройте приложение и откройте снова. В приватном режиме оно не работает.</p>'; return; }
   try {
-    for (const k of await store.picKeys()) if (k.startsWith('look:')) shots.add(k);
+    for (const k of await store.picKeys()) if (k.startsWith('look:')) shots.add(k); else if (k.startsWith('side:')) sides.add(k);
     onMe = localStorage.onMe !== '0';
     const demo = state.items.map((i) => i.id).filter(C.isDemo);
     if (demo.length) await drop(demo);
