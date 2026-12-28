@@ -7,9 +7,9 @@ const URL_ = location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8799/' : HOME
 const SEEDS = [26, 21, 25]; // с этих чисел модель ровно выполняет «навыпуск» и «заправить», проверено; дальше случайные
 export class Stop extends Error {} // дальше пробовать бесполезно: лимит или нет связи
 
-async function ask(mode, things, pics, { tuck = false, view = '', seed = crypto.getRandomValues(new Uint32Array(1))[0] % 1e9 } = {}) {
+async function ask(mode, things, pics, { tuck = false, seed = crypto.getRandomValues(new Uint32Array(1))[0] % 1e9 } = {}) {
   const f = new FormData();
-  f.append('mode', mode); if (tuck) f.append('tuck', '1'); if (view) f.append('view', view); f.append('things', JSON.stringify(things));
+  f.append('mode', mode); if (tuck) f.append('tuck', '1'); f.append('things', JSON.stringify(things));
   f.append('seed', seed);
   for (const p of pics) f.append('pic', p, 'p.jpg');
   let r;
@@ -44,12 +44,6 @@ export async function dressDoll(items, blobs, studio, { tuck = false, turn = 0 }
   const pics = [await small(studio), ...(pair ? [await layered(of(top), of(low))] : []), ...(await Promise.all(rest.slice(0, solo).map((i) => small(of(i))))), ...(rest.length > solo ? [await plate(rest.slice(solo).map(of))] : [])];
   const things = items.map((i) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: rest.includes(i) ? Math.min(rest.indexOf(i), solo) + first : 2 }));
   return tries(async (n) => { const c = draw(await decode(await ask('look', things, pics, { tuck, seed: SEEDS[turn + n] })), 1400); return isDoll(c) && jpeg(c, 0.9); });
-}
-/** Готовое фото образа -> тот же манекен с другой стороны. backs: фото вещей сзади [{ item, blob }], нужны только для спины. */
-export async function turnDoll(view, items, front, backs = [], tuck = false) {
-  const pics = [await small(front), ...(await Promise.all(backs.map((b) => small(b.blob))))], at = (i) => backs.findIndex((b) => b.item === i);
-  const things = items.map((i) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: at(i) + 2 }));
-  return tries(async (n) => { const c = draw(await decode(await ask('turn', things, pics, { tuck, view, seed: SEEDS[n] })), 1400); return isDoll(c) && jpeg(c, 0.86); });
 }
 /** Сверху вниз: первыми идут куртка и свитер, им нужны отдельные картинки. */
 export const inOrder = (items) => { const o = ['outer', 'mid', 'top', 'bottom', 'shoes', 'hat', 'scarf', 'bag', 'other']; return [...items].sort((a, b) => o.indexOf(slot(a)) - o.indexOf(slot(b))); };

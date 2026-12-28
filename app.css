@@ -105,4 +105,6 @@ body[data-tone=show] #page { padding-top: 0; padding-bottom: 0; }
 .chips { justify-content: center; gap: 6px; flex-wrap: wrap; } .chips .pill { border: 0; background: #2a3439; } .chips .pill[aria-pressed=true] { background: var(--ink); }
 /* раскладка: тёмные вещи на тёмном не видны, кладём на светлое */
 body[data-tone=plain] .stage { background: var(--tile); border-radius: 28px; }
-.show .stage { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.show .stage { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stage .arr, .stage .zone { transition: opacity .2s; } .zoomed .arr, .zoomed .zone { opacity: 0; pointer-events: none; }
+.show .top .row { gap: 8px; } .loupe { display: grid; place-items: center; } .loupe svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; } .loupe[aria-pressed=true] { background: var(--ink); color: var(--on); } .loupe[aria-pressed=true] .v { display: none; }
