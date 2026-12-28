@@ -1,6 +1,6 @@
 // Одна кнопка: фото вещей -> посредник -> готовая картинка. Сервер ничего не хранит.
 import { slot } from './core.js';
-import { decode, draw, jpeg, prepare, plate, isDoll, hideHem } from './image.js';
+import { decode, draw, jpeg, prepare, plate, isDoll, hideHem, layered } from './image.js';
 
 const HOME = 'https://garderob.moy-garderob.workers.dev/';
 const URL_ = location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8799/' : HOME;
@@ -37,10 +37,12 @@ export async function cleanItem(it, photo) {
 }
 /** Вещи образа -> фото манекена. Больше четырёх картинок модель не берёт, поэтому мелкое кладём на один лист. */
 export async function dressDoll(items, blobs, studio, { tuck = false, turn = 0 } = {}) {
+  const top = items.find((i) => slot(i) === 'mid') ?? items.find((i) => slot(i) === 'top'), low = items.find((i) => slot(i) === 'bottom'), pair = !tuck && top && low;
   if (tuck) blobs = await Promise.all(blobs.map((b, n) => (['top', 'mid'].includes(slot(items[n])) ? hideHem(b) : b)));
-  const solo = items.length > 3 ? 2 : items.length, rest = blobs.slice(solo);
-  const pics = [await small(studio), ...(await Promise.all(blobs.slice(0, solo).map(small))), ...(rest.length ? [await plate(rest)] : [])];
-  const things = items.map((i, n) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: Math.min(n, solo) + 2 }));
+  const of = (i) => blobs[items.indexOf(i)], rest = items.filter((i) => !pair || (i !== top && i !== low)), room = pair ? 2 : 3; // сколько картинок осталось
+  const solo = rest.length > room ? room - 1 : rest.length, first = pair ? 3 : 2;
+  const pics = [await small(studio), ...(pair ? [await layered(of(top), of(low))] : []), ...(await Promise.all(rest.slice(0, solo).map((i) => small(of(i))))), ...(rest.length > solo ? [await plate(rest.slice(solo).map(of))] : [])];
+  const things = items.map((i) => ({ type: i.type, ...(['black', 'white'].includes(i.color) && { color: i.color }), img: rest.includes(i) ? Math.min(rest.indexOf(i), solo) + first : 2 }));
   return tries(async (n) => { const c = draw(await decode(await ask('look', things, pics, { tuck, seed: SEEDS[turn + n] })), 1400); return isDoll(c) && jpeg(c, 0.9); });
 }
 /** Сверху вниз: первыми идут куртка и свитер, им нужны отдельные картинки. */

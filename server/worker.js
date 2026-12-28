@@ -28,9 +28,12 @@ export function promptOf(mode, things, tuck = false) {
     ...(both ? [tuck ? `${on(up)} fully tucked into the high waistband of ${on(low)}` : `${on(up)} untucked, over ${on(low)}`] : []),
     ...rest.map((t) => `${on(t)}${OUTER.includes(t.type) ? (under ? ' worn open over the top' : ' zipped closed') : ''}`),
   ];
+  const same = both && !tuck && up.img === low.img; // верх уже лежит поверх низа на одной картинке: так модель не рисует пояс сверху
+  if (same) list[0] = `the ${name(up)} and ${name(low)} from image ${up.img}, layered exactly as in image ${up.img}`;
   const all = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0], u = both && TYPE[up.type], l = both && TYPE[low.type];
   const hem = !both ? '' : tuck
     ? ` The ${u} goes inside the ${l} all the way around the waist, the ${u} hem is not visible. The entire ${l} waistband with its ${low.type === 'pants' ? 'drawstring or button' : 'button'} is visible on top of the ${u}, in a straight horizontal line at the waist.`
+    : same ? ` The ${u} is worn loose and untucked: its whole hem hangs outside over the ${l} at hip level, one unbroken hem line from side to side, as in image ${up.img}.`
     : ` The ${u} is long: it falls straight down past the waist to the hips, its full even hem lies outside on top of the ${l}. The waistband is completely covered by the ${u}.`;
   return `Dress the white plastic mannequin from image 1. It is wearing ${all}.${hem} Keep the mannequin from image 1 unchanged: smooth white egg-shaped head without a face, white plastic hands, same pose, same full-body framing from head to feet, same light and blue-grey studio background. Copy each garment exactly as in its image, nothing added. Realistic fabric drape, natural folds and shadows. Photorealistic studio photo of a shop mannequin.`;
 }

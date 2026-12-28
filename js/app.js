@@ -117,8 +117,8 @@ function mannequin(ids) {
     if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
     return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div>${tuckPills(ids)}<div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="dressNow">Переделать фото</button></div>`;
   }
-  const all = things(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
-  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft">${tuckPills(ids)}<button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
+  const all = things(ids), tuck = canTuck(ids) && tucked(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
+  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}${tuck ? C.tuckCss(C.slot(i), y, h) : ''}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft">${tuckPills(ids)}<button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
 }
 
 /* ---- одна кнопка: приложение само делает вещи ровными и одевает манекен ---- */
@@ -134,6 +134,7 @@ async function shootLook(ids, room) {
   turns.set(k, n + 1);
   const blob = await dressDoll(its, await Promise.all(its.map((i) => store.pic(i.id))), room, { tuck: k.endsWith('+tuck'), turn: n });
   if (!ids.every(byId)) return; // вещь успели удалить
+  if (!k.endsWith('+tuck')) state.hem = [...new Set([...(state.hem ?? []), C.key(ids)])];
   await commit({ [k]: blob }); shots.add(k);
 }
 /** Вещи по две сразу, потом образ на экране и два соседних по стрелкам. Готовое сохраняется сразу. */
@@ -563,7 +564,8 @@ const A = {
     if (busy || on === tucked(ids)) return;
     state.tuck = on ? [...(state.tuck ?? []), k] : state.tuck.filter((x) => x !== k);
     await commit(); render();
-    if (had && !shots.has(lookKey(ids))) await auto({ ids }); // фото было, а такого варианта ещё нет: делаем сразу
+    // фото было, а такого варианта ещё нет или он снят старым способом (верх мог оказаться заправленным): делаем сразу
+    if (had && (!shots.has(lookKey(ids)) || (!on && !state.hem?.includes(k)))) await auto({ ids });
   },
   redo() { auto({ items: [curItem()], back: sheet.id }); },
   byHand() { if (rawItems().length) gemAll(); else looksGem(); dlg.scrollTop = 0; },

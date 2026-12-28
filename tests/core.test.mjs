@@ -179,6 +179,8 @@ test('навыпуск или заправить: запрос, сохранен
   const { promptOf } = await import('../server/worker.js'), th = [{ type: 'sweater', img: 2 }, { type: 'jeans', img: 3 }];
   assert.match(promptOf('look', th), /sweater from image 2 untucked, over the jeans from image 3/); assert.match(promptOf('look', th, true), /fully tucked into the high waistband of the jeans/);
   assert.doesNotMatch(promptOf('look', [{ type: 'jeans', img: 2 }], true), /tuck/);
+  assert.match(promptOf('look', [{ type: 'shirt', img: 2 }, { type: 'pants', img: 2 }]), /layered exactly as in image 2.*one unbroken hem line/); // верх поверх низа на одной картинке
+  assert.match(C.tuckCss('top', 15, 37), /clip-path/); assert.equal(C.tuckCss('shoes', 87, 12), '');
   const s = C.blank(); s.items = [it('swea', 'sweater', 'gray'), it('pant', 'pants', 'gray')]; s.tuck = ['pant+swea', 'чужое', 7];
   const r = C.sanitize(s);
   assert.deepEqual(r.tuck, ['pant+swea']); assert.deepEqual(C.without(r, ['swea']).tuck, []);

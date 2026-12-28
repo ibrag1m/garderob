@@ -1,5 +1,5 @@
 // Логика без экрана и без сети: типы вещей, цвета, подбор образов, поездки, покупки.
-export const VERSION = 28; // та же цифра, что в sw.js
+export const VERSION = 29; // та же цифра, что в sw.js
 export const TYPES = {
   tee: ['Футболка', 'top', 0], shirt: ['Рубашка', 'top', 1], sweater: ['Свитер', 'mid', 2], hoodie: ['Худи', 'mid', 2],
   jacket: ['Куртка', 'outer', 2], coat: ['Пальто или парка', 'outer', 3], pants: ['Брюки', 'bottom', 1], jeans: ['Джинсы', 'bottom', 1],
@@ -203,6 +203,7 @@ export function sanitize(raw) {
   }));
   s.wishes = arr(raw.wishes).filter((w) => w && idOk(w.id)).map((w) => ({ ...thing(w), until: isDate(w.until) ? w.until : null, cut: !!w.cut, pic: !!w.pic })).filter((w) => w.type);
   s.tuck = arr(raw.tuck).filter((k) => typeof k === 'string' && k.split('+').every((x) => known.has(x)));
+  s.hem = arr(raw.hem).filter((k) => typeof k === 'string' && k.split('+').every((x) => known.has(x)));
   const st = raw.settings ?? {};
   s.settings = { city: st.city ? city(st.city) : null, cur: ['₺', '₽', '$'].includes(st.cur) ? st.cur : '₺', lastBackup: isDate(st.lastBackup) ? st.lastBackup : null };
   return s;
@@ -271,6 +272,7 @@ export function without(state, gone) {
   state.wears = state.wears.map((w) => ({ ...w, ids: no(w.ids) })).filter((w) => w.ids.length);
   state.looks = state.looks.filter((l) => !l.ids.some((id) => g.has(id)));
   state.tuck = (state.tuck ?? []).filter((k) => !k.split('+').some((id) => g.has(id)));
+  state.hem = (state.hem ?? []).filter((k) => !k.split('+').some((id) => g.has(id)));
   for (const t of state.trips) { t.packed = no(t.packed); for (const d of t.plan) d.ids = no(d.ids); }
   return state;
 }
@@ -278,6 +280,13 @@ export function without(state, gone) {
 export const isDemo = (id) => /^demo\d{1,2}$/.test(id);
 
 /* ---- манекен: место вещи в процентах от фигуры 300 на 640: слева, сверху, ширина, высота, слой ---- */
+/** Набросок с заправленным верхом: пояс брюк выше, край верха под ним скрыт, рукава остаются. */
+export function tuckCss(s, y, h) {
+  if (s === 'bottom') return ';z-index:5';
+  if (s !== 'top' && s !== 'mid') return '';
+  const w = Math.round(((41 - y) / h) * 100);
+  return w >= 100 ? ';z-index:4' : `;z-index:4;clip-path:polygon(0 0,100% 0,100% 100%,83% 100%,83% ${w}%,17% ${w}%,17% 100%,0 100%)`;
+}
 export function dress(items) {
   const coat = items.some((i) => slot(i) === 'outer'); // под курткой виден только ворот
   const over = coat || items.some((i) => slot(i) === 'mid');

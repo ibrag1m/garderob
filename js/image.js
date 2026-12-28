@@ -272,3 +272,13 @@ export async function hideHem(blob) {
   c.getContext('2d').clearRect(c.width * 0.2, c.height * 0.8, c.width * 0.6, c.height * 0.2);
   return toBlob(c, 'image/png');
 }
+/** Верх навыпуск: кладём его поверх низа так, чтобы пояс был закрыт. Модель повторяет то, что видит. */
+export async function layered(top, low) {
+  const a = await decode(top), b = await decode(low), c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = c.height = 1040;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 1040, 1040);
+  const k = Math.min(408 / a.width, 470 / a.height), h = a.height * k, m = Math.min(258 / b.width, 640 / b.height), y = 20 + h - b.height * m * 0.17;
+  g.drawImage(b, 520 - (b.width * m) / 2, y, b.width * m, b.height * m);
+  g.drawImage(a, 520 - (a.width * k) / 2, 20, a.width * k, h);
+  return jpeg(draw(c, 512), 0.92);
+}
