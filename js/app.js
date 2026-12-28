@@ -1,6 +1,7 @@
 import * as C from './core.js';
 import * as store from './store.js';
 import { prepare, eraseAt, trim, toBlob, draw, decode, jpeg, sheetOf, allSheet, cutAll, looksSheet, cutLooks } from './image.js';
+import * as Rack from './rack.js';
 import { cleanItem, dressDoll, inOrder, Stop } from './api.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -85,7 +86,7 @@ const stage = (ids) => `<div class="stage">${place(things(ids)).map(([i, [x, y, 
 
 function viewToday() {
   const w = weather(), c = state.settings.city, ids = currentLook(), done = worn();
-  document.body.dataset.tone = !w ? 'rain' : w.rain ? 'rain' : w.feel < 9 ? 'cold' : w.feel < 21 ? 'mild' : 'hot';
+  document.body.dataset.tone = 'plain';
   const temp = c ? `<button class="temp" data-act="settings" aria-label="Погода, ${esc(c.name)}">${w ? deg(w.t) : '…'}</button>` : `<button class="pill" data-act="city" aria-label="Указать город для погоды">Город</button>`;
   const ready = state.items.some((i) => ['top', 'mid'].includes(C.slot(i))) && state.items.some((i) => C.slot(i) === 'bottom');
   if (!ids.length && !ready) {
@@ -95,11 +96,12 @@ function viewToday() {
       : ['Сфотографируйте свои вещи', 'Одна вещь на фото, целиком, при дневном свете. Можно выбрать сразу несколько. Обувь снимайте парой. Для начала хватит пары футболок, джинсов и обуви.', 'add', 'Добавить фото'];
     return `<div class="row between"><h1>Гардероб</h1>${temp}</div><div class="stack" style="margin-top:14vh"><h2>${t}</h2><p>${d}</p><button class="btn" style="width:100%" data-act="${act}">${btn}</button><p style="font-size:15px">Гардероб хранится только на этом телефоне.</p></div>`;
   }
-  const pills = `<div class="row" style="gap:8px"><button class="pill" aria-pressed="${!onMe}" data-act="mode" data-v="0">Раскладка</button><button class="pill" aria-pressed="${onMe}" data-act="mode" data-v="1">На манекене</button></div>`;
+  const pills = '<button class="pill" data-act="mode" data-v="1">На манекене</button>';
   if (!ids.length) return `<div class="row between">${pills}${temp}</div><div class="stack" style="margin-top:14vh"><h2>Подходящего образа нет</h2><p>Возможно, вещи в стирке. Верните их в гардероб или добавьте новые.</p><button class="btn" data-act="tab" data-v="closet">Открыть гардероб</button></div>`;
+  if (onMe) return show(ids, temp);
   const why = done ? ['Сегодня надето', 'Носка записана'] : C.reason(state, ids, w, today());
   const liked = state.looks.some((l) => C.key(l.ids) === C.key(ids));
-  return `<div class="row between">${pills}${temp}</div>${todoBanner()}${onMe ? mannequin(ids) : stage(ids)}
+  return `<div class="row between">${pills}${temp}</div>${todoBanner()}${stage(ids)}
 <h2>${esc(why[0] ?? 'Образ из ваших вещей')}</h2>${!done && !onMe && !state.wears.length ? '<p style="margin-top:5px">Коснитесь вещи, чтобы заменить её. Нравится образ? Нажмите «Надеваю».</p>' : ''}${why[1] ? `<p style="margin-top:5px">${esc(why[1])}</p>` : ''}
 <div class="row" style="margin-top:16px">${done ? `<button class="btn grow" data-act="unwear">Отменить и выбрать другое</button>` : `<button class="btn grow" data-act="wear">Надеваю</button><button class="pill big" data-act="next">Другой образ</button>`}</div>
 <div class="row between" style="margin-top:4px"><button class="link" data-act="like">${liked ? 'Убрать из сохранённых' : 'Сохранить образ'}</button>${done ? '' : '<button class="link" data-act="addTo">Добавить вещь</button>'}</div>`;
@@ -109,16 +111,71 @@ const tucked = (ids) => !!state.tuck?.includes(C.key(ids)); // верх запр
 const lookKey = (ids, t = tucked(ids)) => `look:${C.key(ids)}${t ? '+tuck' : ''}`;
 const canTuck = (ids) => { const s = things(ids).map(C.slot); return (s.includes('top') || s.includes('mid')) && s.includes('bottom'); };
 const tuckPills = (ids) => (canTuck(ids) ? `<div class="row tuck" role="group" aria-label="Как носить верх">${[[0, 'Навыпуск'], [1, 'Заправить']].map(([v, l]) => `<button class="pill" aria-pressed="${tucked(ids) === !!v}" data-act="tuck" data-v="${v}">${l}</button>`).join('')}</div>` : '');
-function mannequin(ids) {
-  const k = lookKey(ids), shot = shots.has(k);
-  const arrows = worn() ? '' : C.ROWS.filter(([s]) => C.choices(state, ids, s).length > 1).map(([s, name, y]) => [-1, 1].map((d) => `<button class="arr" data-act="step" data-s="${s}" data-d="${d}" style="top:${y}%;${d < 0 ? 'left' : 'right'}:0" aria-label="${name}: ${d < 0 ? 'предыдущая' : 'следующая'}"><b>${d < 0 ? '‹' : '›'}</b><span>${name}</span></button>`).join('')).join('');
-  if (shot && asPhoto) {
-    document.body.dataset.tone = 'photo';
-    if (shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
-    return `<div class="stage doll"><img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(things(ids).map((i) => i.name).join(', '))}">${arrows}</div>${tuckPills(ids)}<div class="row between"><button class="link" data-act="asPhoto">Показать вещи отдельно</button><button class="link" data-act="dressNow">Переделать фото</button></div>`;
+const allCut = (ids) => ids.length > 0 && things(ids).every((i) => i.cut) && !missing().length;
+const LIMIT = 'Новые фото появятся ночью';
+let note = '', dressing = null, dressT = 0, stopDay = localStorage.stopDay ?? ''; // stopDay: в этот день (UTC) бесплатные фото кончились
+const utc = () => new Date().toISOString().slice(0, 10);
+const chev = (d) => `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="${d < 0 ? 'M11.5 3l-6 6 6 6' : 'M6.500 3l6 6-6 6'}"/></svg>`;
+/** Витрина: манекен во весь экран. Есть фото образа: показываем его, нет: вещи поверх манекена, пока фото делается. */
+function show(ids, temp) {
+  document.body.dataset.tone = 'show';
+  const k = lookKey(ids), shot = shots.has(k) && asPhoto, all = things(ids), its = all.filter((i) => i.cut), tuck = canTuck(ids) && tucked(ids), done = worn(), wait = dressing === k;
+  const arrows = done ? '' : C.ROWS.filter(([s]) => C.choices(state, ids, s).length > 1).map(([s, name, y]) => [-1, 1].map((d) => `<button class="arr" data-act="step" data-s="${s}" data-d="${d}" style="top:${y}%;${d < 0 ? 'left' : 'right'}:16px" aria-label="${name}: ${d < 0 ? 'предыдущая' : 'следующая'}">${chev(d)}</button>`).join('')).join('');
+  const zones = done ? '' : [['up', 'Верх', 13, 33], ['bottom', 'Низ', 46, 40], ['shoes', 'Обувь', 87, 11]].map(([s, name, y, h]) => `<button class="zone" data-act="toRack" data-s="${s}" style="top:${y}%;height:${h}%" aria-label="${name}: выбрать в шкафу"></button>`).join('');
+  if (shot && shots.size < 40) for (const s of shots) urlOf(s); // соседние фото наготове, чтобы стрелки меняли без паузы
+  const doll = shot ? `<img class="shot" decoding="sync" data-pic="${esc(k)}" alt="Образ на манекене: ${esc(all.map((i) => i.name).join(', '))}">`
+    : `<div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<span data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}${tuck ? C.tuckCss(C.slot(i), y, h) : ''}">${img(i)}</span>`).join('')}</div>`;
+  const text = wait ? 'Примеряю…' : note || (done ? 'Сегодня надето' : !shot && asPhoto && allCut(ids) && stopDay === utc() ? LIMIT : '');
+  return `<section class="show"><div class="top">${temp}<button class="more" data-act="menu" aria-label="Ещё">•••</button></div>
+<div class="stage doll${wait ? ' wait' : ''}">${doll}${zones}${arrows}</div>
+<div class="ctl"><p class="st" role="status">${esc(text)}</p>${todoBanner() || (done ? '' : tuckPills(ids))}${done ? '<button class="pill big" data-act="unwear">Отменить и выбрать другое</button>' : '<button class="btn" data-act="wear">Надеваю</button>'}</div></section>`;
+}
+/** Фото образа делается само, когда человек перестал листать. */
+function dressSoon(ms = 1500) {
+  clearTimeout(dressT);
+  if (tab !== 'today' || !onMe || !asPhoto || dlg.open || stopDay === utc()) return;
+  const ids = [...currentLook()];
+  if (allCut(ids) && !shots.has(lookKey(ids)) && failedLook !== lookKey(ids)) dressT = setTimeout(() => dress(ids), ms);
+}
+async function dress(ids) {
+  if (busy || dressing) return;
+  const k = lookKey(ids); dressing = k; note = '';
+  render();
+  try { await shootLook(ids, await studio()); }
+  catch (e) {
+    if (e.limit) localStorage.stopDay = stopDay = utc();
+    note = e.limit ? LIMIT : e instanceof Stop ? 'Нет связи, фото не сделано' : 'Фото не получилось';
+    failedLook = k;
   }
-  const all = things(ids), tuck = canTuck(ids) && tucked(ids), its = all.filter((i) => i.cut), rough = all.filter((i) => !i.cut);
-  return `<div class="stage doll"><div class="fig">${body}${C.dress(its).map(([i, [x, y, w, h, z]]) => `<button data-act="swap" data-id="${i.id}" data-slot="${C.slot(i)}" data-type="${i.type}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;z-index:${z}${tuck ? C.tuckCss(C.slot(i), y, h) : ''}" aria-label="${esc(i.name)}, заменить">${img(i)}</button>`).join('')}</div>${arrows}</div>${rough.length ? '' : shot ? '<button class="link" data-act="asPhoto">Показать фото образа</button>' : `<div class="draft">${tuckPills(ids)}<button class="btn" style="width:100%" data-act="dressNow">Надеть по-настоящему</button><p>Сейчас вещи просто наложены. По-настоящему наденутся за несколько секунд.</p></div>`}${roughBox(rough)}`;
+  dressing = null;
+  if (tab !== 'today' || dlg.open) return;
+  render();
+  if (lookKey(currentLook()) === k) { if (shots.has(k)) light(); } else dressSoon(300);
+}
+let failedLook = null; // не повторяем сами то, что только что не вышло
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Свет на витрине загорается уже на новом образе. */
+function light(ms = 650) { const d = $('.show .shot, .show .fig'); if (d && !calm()) d.animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(1.22)', offset: .55 }, { filter: 'brightness(1)' }], { duration: ms, easing: 'ease-out' }); }
+/** Вещь снимается с вешалки и летит на манекен. */
+async function fly(id, from, src) {
+  const s = C.slot(byId(id)), doll = $('.show .shot, .show .fig');
+  if (!from || !doll || calm() || !src) return light();
+  const r = doll.getBoundingClientRect(), [cy, hh] = s === 'bottom' ? [.68, .44] : s === 'shoes' ? [.94, .1] : ['outer', 'top', 'mid'].includes(s) ? [.36, .37] : [.4, .16];
+  const el = new Image(); el.src = src; el.className = 'fly'; el.alt = '';
+  Object.assign(el.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.body.append(el);
+  const dx = r.left + r.width / 2 - (from.left + from.width / 2), dy = r.top + r.height * cy - (from.top + from.height / 2), k = (r.height * hh) / from.height;
+  const dark = doll.animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(.2)' }], { duration: 640, fill: 'forwards' });
+  await el.animate([{ transform: 'none' }, { transform: 'translateY(10px) scale(1.12)', offset: .32, easing: 'ease-in-out' }, { transform: `translate(${dx}px,${dy}px) scale(${k}) rotate(-2deg)` }], { duration: 640, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
+  dark.cancel(); light();
+  await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).finished.catch(() => {});
+  el.remove();
+}
+function menuSheet() {
+  const ids = currentLook(), k = lookKey(ids), w = weather(), why = worn() ? null : C.reason(state, ids, w, today()), liked = state.looks.some((l) => C.key(l.ids) === C.key(ids));
+  const L = [!worn() && ['next', 'Другой образ'], ['like', liked ? 'Убрать из сохранённых' : 'Сохранить образ'], !worn() && ['addTo', 'Добавить вещь'],
+    allCut(ids) && ['dressNow', shots.has(k) ? 'Переделать фото' : 'Сделать фото сейчас'], shots.has(k) && ['asPhoto', asPhoto ? 'Показать вещи отдельно' : 'Показать фото'], ['flat', 'Разложить вещи'], ['settings', 'Настройки']].filter(Boolean);
+  open('menu', 'Образ', `${why?.length ? `<p style="margin-top:0">${esc(why.join('. '))}</p>` : ''}<div class="list">${L.map(([a, l]) => `<button data-act="m" data-v="${a}">${l}</button>`).join('')}</div>`);
 }
 
 /* ---- одна кнопка: приложение само делает вещи ровными и одевает манекен ---- */
@@ -313,28 +370,52 @@ async function copyText(text) {
 }
 /* ---- гардероб ---- */
 const card = (i, note, hot) => `<button class="thing" data-act="item" data-id="${i.id}">${img(i)}<b>${esc(i.name)}</b><span class="${hot ? 'hot' : ''}">${note}</span></button>`;
+let grid = false, hangGroup = 'top', hangAt = null; // шкаф: какой ряд открыт и какая вещь посередине
+const hanger = '<svg viewBox="0 0 124 80" aria-hidden="true"><path d="M62 42V32c9-3 12-10 9-18-3-9-17-9-18 1"/><path d="M8 74 62 42l54 32"/></svg>';
+const onRail = (g) => state.items.filter((i) => i.type && !i.same && !i.wash && C.group(i) === g);
+const SHORT = { top: 'Верх', outer: 'Куртки', bottom: 'Низ', shoes: 'Обувь', acc: 'Ещё' };
+function rack() {
+  document.body.dataset.tone = 'rack';
+  const G = Object.keys(SHORT).filter((g) => onRail(g).length);
+  if (!G.includes(hangGroup)) hangGroup = G[0];
+  const list = onRail(hangGroup);
+  return `<div class="rack" data-g="${hangGroup}"><i class="lamp"></i><i class="rail"></i><div class="rail3d">${list.map((i) => `<button class="hang" data-act="hang" data-id="${i.id}" aria-label="${esc(i.name)}, надеть">${hanger}<img data-hang="${i.id}" alt="" draggable="false" class="${i.cut ? '' : 'raw'}"></button>`).join('')}</div></div>
+<div class="rname"><b id="hn"></b><span>Коснитесь, чтобы надеть</span></div>
+<div class="row chips">${G.map((g) => `<button class="pill" aria-pressed="${g === hangGroup}" data-act="rail" data-v="${g}">${SHORT[g]}</button>`).join('')}</div>
+<div class="row between"><button class="link" data-act="hangInfo">О вещи</button><button class="link" data-act="grid" data-v="1">Все вещи списком</button></div>`;
+}
+/** Посередине: вещь, на которой остановились, иначе надетая сейчас, иначе средняя. */
+function rackAt() {
+  const l = onRail(hangGroup), on = currentLook(), n = l.findIndex((i) => i.id === hangAt), m = l.findIndex((i) => on.includes(i.id));
+  return n >= 0 ? n : m >= 0 ? m : Math.floor((l.length - 1) / 2);
+}
+function startRack() {
+  const el = $('.rack');
+  if (!el) return Rack.stop();
+  Rack.start(el, {
+    at: rackAt(),
+    load(im) { if (im.dataset.hang) { const id = im.dataset.hang; delete im.dataset.hang; urlOf(id).then((u) => { if (u) im.src = u; }); } },
+    show(id) { hangAt = id; const h = $('#hn'); if (h) h.textContent = byId(id)?.name ?? ''; },
+  });
+}
 function viewCloset() {
-  document.body.dataset.tone = 'closet';
+  document.body.dataset.tone = 'plain';
   const t = today(), n = state.items.length;
-  const head = `<div class="row between"><h1>${n} ${C.plural(n, 'вещь', 'вещи', 'вещей')}</h1><div class="row"><button class="pill round" data-act="settings" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2" fill="none"><path d="M2 6h8M16 6h4M2 16h4M12 16h8"/><circle cx="13" cy="6" r="3"/><circle cx="9" cy="16" r="3"/></svg></button><button class="btn round" data-act="add" aria-label="Добавить вещи">+</button></div></div>
+  const head = `<div class="row between"><h1>Гардероб</h1><div class="row"><button class="pill round" data-act="settings" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2" fill="none"><path d="M2 6h8M16 6h4M2 16h4M12 16h8"/><circle cx="13" cy="6" r="3"/><circle cx="9" cy="16" r="3"/></svg></button><button class="btn round" data-act="add" aria-label="Добавить вещи">+</button></div></div>
 <div class="row" style="gap:18px;margin:8px 0 4px">${[['things', 'Вещи'], ['looks', 'Образы'], ['log', 'История']].map(([k, l]) => `<button class="${part === k ? 'link' : ''}" style="min-height:44px;font-weight:600" aria-pressed="${part === k}" data-act="part" data-v="${k}">${l}</button>`).join('')}</div>`;
   if (part === 'looks') return head + (state.looks.length ? state.looks.map((l) => `<div class="line"><div class="mini">${things(l.ids).map((i) => img(i)).join('')}</div><div class="row" style="margin-top:10px"><button class="pill" data-act="useLook" data-id="${l.id}">Надеть сегодня</button><button class="link" data-act="dropLook" data-id="${l.id}">Удалить</button></div></div>`).join('') : '<p style="margin-top:16px">Здесь будут образы, которые вы сохраните на экране «Сегодня».</p>');
   if (part === 'log') return head + (state.wears.length ? [...state.wears].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 90).map((w) => `<div class="line"><b>${cap(human(w.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</b><div class="mini" style="margin-top:8px">${things(w.ids).map((i) => img(i)).join('')}</div></div>`).join('') : '<p style="margin-top:16px">Нажмите «Надеваю» на экране «Сегодня», и день появится здесь.</p>');
   if (!n) return head + '<div class="stack" style="margin-top:20px"><p>Пока пусто. Начните с 15–20 вещей, которые носите чаще всего.</p><button class="btn" data-act="add">Добавить вещи</button></div>';
+  if (!grid && Object.keys(SHORT).some((g) => onRail(g).length)) return head + todoBanner() + rack();
   const raw = rawItems(), wash = state.items.filter((i) => i.wash);
   const F = [['all', 'Все'], ['idle', 'Давно не носили'], ...(raw.length ? [['raw', `Без картинки: ${raw.length}`]] : []), ...(wash.length ? [['wash', `Стирка: ${wash.length}`]] : []), ...Object.entries(C.GROUPS)];
   if (!F.some((f) => f[0] === filter)) filter = 'all';
   const idleOf = new Map(state.items.map((i) => [i.id, C.idle(state, i, t)]));
   let list = { all: state.items, raw, wash, idle: state.items.filter((i) => idleOf.get(i.id) >= 30) }[filter] ?? state.items.filter((i) => C.group(i) === filter);
   list = [...list].sort((a, b) => (filter === 'idle' ? idleOf.get(b.id) - idleOf.get(a.id) : Object.keys(C.GROUPS).indexOf(C.group(a)) - Object.keys(C.GROUPS).indexOf(C.group(b))));
-  return `${head}${todoBanner()}<div class="scroll">${F.map(([k, l]) => `<button class="pill" aria-pressed="${filter === k}" data-act="filter" data-v="${k}">${l}</button>`).join('')}</div>
+  return `${head}${todoBanner()}<div class="row between"><b>${n} ${C.plural(n, 'вещь', 'вещи', 'вещей')}</b>${state.items.some((i) => i.type && !i.wash) ? '<button class="link" data-act="grid" data-v="">На вешалках</button>' : ''}</div><div class="scroll">${F.map(([k, l]) => `<button class="pill" aria-pressed="${filter === k}" data-act="filter" data-v="${k}">${l}</button>`).join('')}</div>
 ${list.length ? `<div class="grid">${list.map((i) => { const s = C.stats(state, i.id, t); return card(i, i.same ? 'второе фото' : !i.type ? 'подписать' : i.wash ? 'в стирке' : s.since == null ? 'не надевали' : s.since <= 0 ? 'сегодня' : s.since === 1 ? 'вчера' : `${days(s.since)} назад`, !i.type || idleOf.get(i.id) >= 60); }).join('')}</div>` : `<p style="margin-top:20px">${filter === 'idle' ? 'Всё в деле: нет вещей, которые лежат дольше 30 дней.' : 'Здесь пока ничего нет.'}</p>`}`;
 }
-/** Вещи с фоном на манекен не надеть: предлагаем сделать для них картинку. */
-const roughBox = (all) => {
-  const rough = all.filter((i) => !i.same);
-  return rough.length ? `<div class="uncut"><p><b>Этих вещей пока нет на манекене</b><br>Они ещё с фоном. Приложение уберёт его само.</p><div class="mini">${rough.map((i) => `<button data-act="item" data-id="${i.id}" aria-label="${esc(i.name)}, открыть">${img(i)}</button>`).join('')}</div><button class="btn" style="width:100%;margin-top:12px" data-act="auto">Одеть манекен</button></div>` : '';
-};
 async function addFiles(files) {
   const made = [];
   for (const [n, f] of files.entries()) {
@@ -350,7 +431,7 @@ async function addFiles(files) {
   navigator.storage?.persist?.().catch(() => {});
   if (!made.length) return;
   toast('Готово');
-  tab = 'closet'; part = 'things'; filter = 'all'; sorted = []; render();
+  tab = 'closet'; part = 'things'; filter = 'all'; grid = true; sorted = []; render();
   sortNext(made[0]);
 }
 const typeChips = (cur, act) => `<div class="row wrap">${Object.entries(C.TYPES).map(([k, [l]]) => `<button class="pill" aria-pressed="${cur === k}" data-act="${act}" data-v="${k}">${l}</button>`).join('')}</div>`;
@@ -411,7 +492,7 @@ dlg.addEventListener('toggle', (e) => { const k = e.target.dataset?.fold; if (k)
 
 /* ---- поездки ---- */
 function viewTrips() {
-  document.body.dataset.tone = 'trips';
+  document.body.dataset.tone = 'plain';
   const t = trip && state.trips.find((x) => x.id === trip);
   if (!t) {
     const l = [...state.trips].sort((a, b) => (a.start < b.start ? 1 : -1));
@@ -441,7 +522,7 @@ ${far ? `<h3>Прогноза на все дни ещё нет. Как там п
 
 /* ---- покупки ---- */
 function viewBuy() {
-  document.body.dataset.tone = 'buy';
+  document.body.dataset.tone = 'plain';
   const t = today();
   return `<div class="row between"><h1>Брать или нет?</h1><button class="btn round" data-act="newWish" aria-label="Добавить покупку">+</button></div>${state.wishes.length ? `<div style="margin-top:18px">${state.wishes.map((w) => { const j = C.judge(state, w); return `<button class="line row" style="width:100%;text-align:left" data-act="wish" data-id="${w.id}">${w.pic ? `<img data-pic="${w.id}" alt="" style="width:76px;height:92px;object-fit:contain">` : `<i class="sw" style="--c:${C.COLORS[w.color][1]}"></i>`}<span class="grow"><b style="font-size:18px">${esc(w.name)}</b><br>${j.matches.length ? `Сочетается с ${j.matches.length}` : 'Не с чем носить'}${j.similar.length ? ', похожая уже есть' : ''}${w.until ? `<br>${w.until > t ? `Ждём до ${human(w.until)}` : '<b>Срок вышел. Всё ещё хочется?</b>'}` : ''}</span></button>`; }).join('')}</div>` : '<div class="stack" style="margin-top:18px"><p>Добавьте вещь, которую хочется купить. Приложение покажет, с чем её носить и нет ли у вас похожей.</p><button class="btn" data-act="newWish">Добавить покупку</button></div>'}`;
 }
@@ -527,7 +608,7 @@ async function setItem(patch) {
   await commit(); openItem(i.id);
 }
 const A = {
-  tab(b) { tab = b.dataset.v; trip = null; render(); scrollTo(0, 0); },
+  tab(b) { tab = b.dataset.v; trip = null; note = ''; render(); scrollTo(0, 0); },
   mode(b) { onMe = b.dataset.v === '1'; localStorage.onMe = onMe ? '1' : '0'; render(); },
   sort() { sorted = []; sortNext(); },
   async sortAs(b) { const i = byId(sortAt), type = b.dataset.v; Object.assign(i, { type, warm: C.TYPES[type][2], name: C.autoName(type, i.color), rain: ['boots', 'coat'].includes(type) }); await commit(); sorted = [...sorted.filter((x) => x !== i.id), i.id]; look = null; sortNext(); },
@@ -545,8 +626,20 @@ const A = {
   swapTrip(b) { const d = curTrip().plan[+b.dataset.n], i = byId(b.dataset.id); swapCtx = { get: () => d.ids, set: (v) => { d.ids = v; } }; swapSheet(i.name, i.id, d.ids, C.slot(i)); },
   async swapIn(b) { swapCtx.set(put(swapCtx.get(), sheet.cur, b.dataset.id)); await commit(); closeDlg(); },
   async swapOut() { swapCtx.set(put(swapCtx.get(), sheet.cur, null)); await commit(); closeDlg(); },
+  grid(b) { grid = !!b.dataset.v; render(); scrollTo(0, 0); }, rail(b) { hangGroup = b.dataset.v; hangAt = null; render(); }, hangInfo() { if (hangAt) { openItem(hangAt); dlg.scrollTop = 0; } },
+  hang(b) {
+    const id = b.dataset.id;
+    if (!Rack.tap(id)) return;
+    if (worn()) return toast('Сегодняшний образ уже записан. Сначала отмените его на экране «Сегодня».', 5000);
+    const im = b.querySelector('img'), q = im.getBoundingClientRect(), k = Math.min(q.width / im.naturalWidth, q.height / im.naturalHeight) || 0, w = im.naturalWidth * k, h = im.naturalHeight * k;
+    const from = k && { left: q.left + (q.width - w) / 2, top: C.slot(byId(id)) === 'shoes' ? q.bottom - h : q.top, width: w, height: h };
+    currentLook(); look.ids = C.wear(state, look.ids, id);
+    tab = 'today'; onMe = asPhoto = true; localStorage.onMe = '1'; note = byId(id).name; failedLook = null;
+    render(); scrollTo(0, 0); clearTimeout(dressT);
+    fly(id, from, im.src).then(() => dressSoon(150));
+  },
   part(b) { part = b.dataset.v; render(); }, filter(b) { filter = b.dataset.v; const x = $('.scroll')?.scrollLeft; render(); $('.scroll').scrollLeft = x; },
-  useLook(b) { const l = state.looks.find((x) => x.id === b.dataset.id); if (worn()) return toast('Сегодняшний образ уже записан. Сначала отмените его.'); currentLook(); look.ids = [...l.ids]; tab = 'today'; onMe = false; render(); scrollTo(0, 0); },
+  useLook(b) { const l = state.looks.find((x) => x.id === b.dataset.id); if (worn()) return toast('Сегодняшний образ уже записан. Сначала отмените его.'); currentLook(); look.ids = [...l.ids]; tab = 'today'; render(); scrollTo(0, 0); },
   async dropLook(b) { state.looks = state.looks.filter((x) => x.id !== b.dataset.id); await commit(); render(); },
   item(b) { openItem(b.dataset.id); dlg.scrollTop = 0; },
   setType: (b) => setItem({ type: b.dataset.v, warm: C.TYPES[b.dataset.v][2] }), setColor: (b) => setItem({ color: b.dataset.v, sure: true }), setWarm: (b) => setItem({ warm: +b.dataset.v }),
@@ -558,14 +651,18 @@ const A = {
     if (!arm(b, 'Точно удалить? Вернуть нельзя')) return;
     await drop([sheet.id]); closeDlg();
   },
-  auto() { auto(); }, again() { auto(retry); }, dressNow() { auto({ ids: [...currentLook()] }); },
+  auto() { auto(); }, again() { auto(retry); }, dressNow() { failedLook = null; if (stopDay === utc()) return toast(LIMIT); return dress([...currentLook()]); },
+  menu: menuSheet,
+  m(b) { const v = b.dataset.v; if (['addTo', 'settings'].includes(v)) return A[v](b); closeDlg(); return A[v](b); },
+  flat() { onMe = false; localStorage.onMe = '0'; render(); },
+  toRack(b) { const s = b.dataset.s, on = things(currentLook()), i = on.find((x) => (s === 'up' ? ['outer', 'mid', 'top'].includes(C.slot(x)) : C.slot(x) === s)); if (i) { hangGroup = C.group(i); hangAt = i.id; } tab = 'closet'; part = 'things'; grid = false; render(); scrollTo(0, 0); },
   async tuck(b) {
     const ids = [...currentLook()], k = C.key(ids), on = b.dataset.v === '1', had = shots.has(lookKey(ids));
     if (busy || on === tucked(ids)) return;
     state.tuck = on ? [...(state.tuck ?? []), k] : state.tuck.filter((x) => x !== k);
     await commit(); render();
     // фото было, а такого варианта ещё нет или он снят старым способом (верх мог оказаться заправленным): делаем сразу
-    if (had && (!shots.has(lookKey(ids)) || (!on && !state.hem?.includes(k)))) await auto({ ids });
+    if (had && (!shots.has(lookKey(ids)) || (!on && !state.hem?.includes(k))) && stopDay !== utc()) await dress(ids);
   },
   redo() { auto({ items: [curItem()], back: sheet.id }); },
   byHand() { if (rawItems().length) gemAll(); else looksGem(); dlg.scrollTop = 0; },
@@ -601,7 +698,10 @@ const A = {
   },
   async gSkip() { byId(gem.id).skip = true; await commit(); gemAll(); dlg.scrollTop = 0; },
   asPhoto() { asPhoto = !asPhoto; render(); },
-  step(b) { look.ids = C.step(state, currentLook(), b.dataset.s, +b.dataset.d); render(); },
+  step(b) {
+    const was = currentLook(); look.ids = C.step(state, was, b.dataset.s, +b.dataset.d);
+    note = byId(look.ids.find((id) => !was.includes(id)))?.name ?? 'Без куртки'; render();
+  },
   async gCopy(b) {
     if (!job) return;
     if (await copyText(job.prompt)) { b.textContent = 'Скопировано ✓'; return toast('Запрос скопирован. Вставьте его в Gemini.'); }
@@ -693,14 +793,14 @@ function render() {
   page.innerHTML = { today: viewToday, closet: viewCloset, trips: viewTrips, buy: viewBuy }[tab]();
   $('#tabs').innerHTML = [['today', 'Сегодня'], ['closet', 'Гардероб'], ['trips', 'Поездки'], ['buy', 'Покупки']].map(([k, l]) => `<button data-act="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}>${l}</button>`).join('');
   $('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
-  hydrate(page);
+  hydrate(page); startRack(); dressSoon();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state) { if (!dlg.open && tab === 'today' && look?.day !== today()) render(); refreshWeather(); } });
 (async () => {
   try { state = (await store.load()) ?? C.blank(); } catch { page.innerHTML = '<h1>Не получилось открыть гардероб</h1><p style="margin-top:12px">Закройте приложение и откройте снова. В приватном режиме оно не работает.</p>'; return; }
   try {
     for (const k of await store.picKeys()) if (k.startsWith('look:')) shots.add(k);
-    onMe = localStorage.onMe ? localStorage.onMe === '1' : shots.size > 0;
+    onMe = localStorage.onMe !== '0';
     const demo = state.items.map((i) => i.id).filter(C.isDemo);
     if (demo.length) await drop(demo);
   } catch (e) { console.error(e); }

@@ -151,7 +151,13 @@ test('один заход: первый комплект с манекеном, 
 test('три сочетания без фото: без повторов и без уже снятых', () => {
   const s = C.blank(); s.items = [it('jack', 'jacket', 'gray'), it('swea', 'sweater', 'gray'), it('pant', 'pants', 'gray')].map((i) => ({ ...i, cut: true }));
   const r = C.toShoot(s, ['jack', 'swea', 'pant'], new Set([`look:${C.key(['jack', 'swea', 'pant'])}`]));
-  assert.deepEqual(r.map(C.key).sort(), [C.key(['jack', 'pant']), C.key(['swea', 'pant'])].sort());
+  assert.deepEqual(r.map(C.key), [C.key(['swea', 'pant'])]); // куртки на голое тело не предлагаем: верх листается, но не снимается
+});
+test('шкаф: вещь встаёт на место прежней, верх это один ряд', () => {
+  const s = C.blank(); s.items = [it('jack', 'jacket', 'gray'), it('swea', 'sweater', 'gray'), it('shir', 'shirt', 'gray'), it('pant', 'pants', 'gray'), it('jean', 'jeans', 'gray')];
+  assert.deepEqual(C.wear(s, ['jack', 'swea', 'pant'], 'shir'), ['jack', 'pant', 'shir']);
+  assert.deepEqual(C.wear(s, ['shir', 'pant'], 'jean'), ['shir', 'jean']); assert.deepEqual(C.wear(s, ['shir', 'pant'], 'jack'), ['shir', 'pant', 'jack']);
+  assert.deepEqual(C.step(s, ['swea', 'pant'], 'up', 1), ['pant', 'shir']); assert.deepEqual(C.step(s, ['shir', 'pant'], 'up', 1), ['pant', 'swea']);
 });
 test('разрезание листа: кусок целиком уходит в клетку, где его середина', () => {
   const w = 20, h = 10, d = new Uint8ClampedArray(w * h * 4), on = (x, y) => { d[(y * w + x) * 4 + 3] = 255; };

@@ -17,7 +17,7 @@ async function ask(mode, things, pics, { tuck = false, seed = crypto.getRandomVa
   catch { throw new Stop('Нет связи. Проверьте интернет и нажмите ещё раз: готовое уже сохранено.'); }
   if (r.ok) return r.blob();
   const { error } = await r.json().catch(() => ({}));
-  if (error === 'limit') throw new Stop('На сегодня бесплатные фото закончились. Завтра они появятся снова.');
+  if (error === 'limit') throw Object.assign(new Stop('На сегодня бесплатные фото закончились. Ночью они появятся снова.'), { limit: true });
   if (error === 'busy') throw new Stop('Слишком много фото за минуту. Подождите немного и нажмите ещё раз.');
   throw new Error('Не получилось сделать картинку.');
 }

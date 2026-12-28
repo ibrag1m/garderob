@@ -1,5 +1,5 @@
 // Логика без экрана и без сети: типы вещей, цвета, подбор образов, поездки, покупки.
-export const VERSION = 29; // та же цифра, что в sw.js
+export const VERSION = 30; // та же цифра, что в sw.js
 export const TYPES = {
   tee: ['Футболка', 'top', 0], shirt: ['Рубашка', 'top', 1], sweater: ['Свитер', 'mid', 2], hoodie: ['Худи', 'mid', 2],
   jacket: ['Куртка', 'outer', 2], coat: ['Пальто или парка', 'outer', 3], pants: ['Брюки', 'bottom', 1], jeans: ['Джинсы', 'bottom', 1],
@@ -316,17 +316,21 @@ export function autoName(type, color) {
 }
 
 /* ---- смена вещи на манекене стрелками ---- */
-export const ROWS = [['outer', 'Куртка', 4], ['mid', 'Свитер', 20], ['top', 'Верх', 36], ['bottom', 'Низ', 58], ['shoes', 'Обувь', 84]];
+export const ROWS = [['outer', 'Куртка', 24], ['up', 'Верх', 38], ['bottom', 'Низ', 60], ['shoes', 'Обувь', 88]];
+const row = (i) => { const s = i && slot(i); return s === 'top' || s === 'mid' ? 'up' : s; };
 /** Что можно надеть на это место. null: можно и ничего не надевать. */
 export function choices(state, ids, s) {
-  const list = state.items.filter((i) => slot(i) === s && (!i.wash || ids.includes(i.id))).map((i) => i.id);
-  return list.length && ['outer', 'mid'].includes(s) ? [null, ...list] : list;
+  const list = state.items.filter((i) => row(i) === s && (!i.wash || ids.includes(i.id))).map((i) => i.id);
+  return list.length && s === 'outer' ? [null, ...list] : list;
 }
 export function step(state, ids, s, dir) {
-  const list = choices(state, ids, s), of = (id) => slot(state.items.find((i) => i.id === id) ?? {});
-  const cur = ids.find((id) => of(id) === s) ?? null, at = list.indexOf(cur);
+  const list = choices(state, ids, s), its = ids.map((id) => state.items.find((i) => i.id === id)).filter((i) => row(i) === s);
+  const cur = (its.find((i) => slot(i) === 'mid') ?? its[0])?.id ?? null, at = list.indexOf(cur);
   if (!list.length) return ids;
-  const next = at < 0 ? list[0] : list[(at + dir + list.length) % list.length];
-  const rest = ids.filter((id) => of(id) !== s);
-  return next ? [...rest, next] : rest;
+  return wear(state, ids, at < 0 ? list[0] : list[(at + dir + list.length) % list.length], s);
+}
+/** Надевает вещь вместо той, что занимает её место. Без id место освобождается. */
+export function wear(state, ids, id, s = row(state.items.find((i) => i.id === id))) {
+  const rest = s === 'other' ? ids.filter((x) => x !== id) : ids.filter((x) => row(state.items.find((i) => i.id === x)) !== s);
+  return id ? [...rest, id] : rest;
 }
