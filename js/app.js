@@ -155,7 +155,7 @@ async function dress(ids) {
 let failedLook = null; // не повторяем сами то, что только что не вышло
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Свет на витрине загорается уже на новом образе. */
-function light(ms = 650) { const d = $('.show .shot, .show .fig'); if (d && !calm()) d.animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(1.22)', offset: .55 }, { filter: 'brightness(1)' }], { duration: ms, easing: 'ease-out' }); }
+function light(ms = 650) { const d = $('.show .stage'); if (d && !calm()) d.animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(1.22)', offset: .55 }, { filter: 'brightness(1)' }], { duration: ms, easing: 'ease-out' }); }
 /** Вещь снимается с вешалки и летит на манекен. */
 async function fly(id, from, src) {
   const s = C.slot(byId(id)), doll = $('.show .shot, .show .fig');
@@ -165,7 +165,7 @@ async function fly(id, from, src) {
   Object.assign(el.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   document.body.append(el);
   const dx = r.left + r.width / 2 - (from.left + from.width / 2), dy = r.top + r.height * cy - (from.top + from.height / 2), k = (r.height * hh) / from.height;
-  const dark = doll.animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(.2)' }], { duration: 640, fill: 'forwards' });
+  const dark = $('.show .stage').animate([{ filter: 'brightness(.12)' }, { filter: 'brightness(.2)' }], { duration: 640, fill: 'forwards' });
   await el.animate([{ transform: 'none' }, { transform: 'translateY(10px) scale(1.12)', offset: .32, easing: 'ease-in-out' }, { transform: `translate(${dx}px,${dy}px) scale(${k}) rotate(-2deg)` }], { duration: 640, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
   dark.cancel(); light();
   await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).finished.catch(() => {});
